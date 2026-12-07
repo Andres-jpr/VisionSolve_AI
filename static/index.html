@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VisionSolve AI — Lector y Resolvedor Automático de Pantalla</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <!-- KaTeX for math formulas -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <!-- Highlight.js for code blocks -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <h1>VisionSolve AI</h1>
+          <span class="subtitle">Lectura y resolución automática sin botones</span>
+        </div>
+      </div>
+
+      <div class="status-pill" id="statusPill" data-state="idle">
+        <span class="status-dot"></span>
+        <span id="statusText">Listo para compartir pantalla</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnShare" class="btn btn-primary">
+          <span id="btnShareIcon">🖥️</span>
+          <span id="btnShareText">Compartir Pantalla</span>
+        </button>
+        <button id="btnPause" class="btn btn-secondary" disabled title="Pausar o reanudar la detección automática">
+          ⏸️ Pausar
+        </button>
+        <button id="btnConfig" class="btn btn-ghost" title="Configurar IA y API Key">
+          ⚙️ Configurar
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: Live Screen Preview & Auto-Detection Controls -->
+      <section class="panel preview-panel">
+        <div class="panel-header">
+          <h2>Vista en vivo</h2>
+          <div class="auto-badge" id="autoBadge">
+            <span class="badge-dot"></span> Auto-detección ACTIVA
+          </div>
+        </div>
+
+        <div class="video-container" id="videoContainer">
+          <video id="screenVideo" autoplay playsinline muted></video>
+          <div class="video-placeholder" id="videoPlaceholder">
+            <div class="placeholder-icon">🖥️</div>
+            <p class="placeholder-title">Comparte tu pantalla o ventana</p>
+            <p class="placeholder-desc">
+              Haz clic en <strong>Compartir Pantalla</strong> una sola vez.
+              Luego, el programa detectará automáticamente cada pregunta, ejercicio, código o texto nuevo y lo resolverá sin que tengas que presionar ningún botón.
+            </p>
+          </div>
+          <div class="scan-overlay" id="scanOverlay" hidden>
+            <div class="scan-line"></div>
+          </div>
+        </div>
+
+        <!-- Live Telemetry & Sliders -->
+        <div class="telemetry-bar">
+          <div class="telemetry-item">
+            <span class="telemetry-label">Cambio en pantalla</span>
+            <div class="progress-track">
+              <div class="progress-fill" id="diffBar" style="width: 0%"></div>
+            </div>
+            <span class="telemetry-value" id="diffValue">0.0%</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Estabilidad</span>
+            <div class="progress-track">
+              <div class="progress-fill settle" id="settleBar" style="width: 0%"></div>
+            </div>
+            <span class="telemetry-value" id="settleValue">—</span>
+          </div>
+        </div>
+
+        <div class="controls-grid">
+          <label class="control-item">
+            <div class="control-label">
+              <span>Sensibilidad de cambio</span>
+              <strong id="sensitivityLabel">2.5%</strong>
+            </div>
+            <input type="range" id="sensitivityInput" min="0.5" max="10" step="0.5" value="2.5" />
+          </label>
+
+          <label class="control-item">
+            <div class="control-label">
+              <span>Espera tras cambio</span>
+              <strong id="settleDelayLabel">0.6s</strong>
+            </div>
+            <input type="range" id="settleDelayInput" min="200" max="3000" step="200" value="600" />
+          </label>
+        </div>
+
+        <div class="preview-footer">
+          <div class="footer-toggles">
+            <label class="toggle-chip" title="Responde solo con la opción correcta en 1-2 líneas">
+              <input type="checkbox" id="fastModeToggle" checked />
+              <span>⚡ Modo Rápido</span>
+            </label>
+            <label class="toggle-chip" title="Usa el banco de preguntas local como prioridad">
+              <input type="checkbox" id="useBankToggle" checked />
+              <span id="bankToggleLabel">📚 Banco</span>
+            </label>
+            <span class="hint-text" id="providerSummary">Gemini (gemini-3.5-flash-lite)</span>
+          </div>
+          <button id="btnSolveNow" class="btn btn-small btn-secondary" disabled>
+            🔍 Analizar ahora
+          </button>
+        </div>
+      </section>
+
+      <!-- Right: Solution Output & History -->
+      <section class="panel solution-panel">
+        <div class="panel-header">
+          <h2>Solución</h2>
+          <div class="solution-meta">
+            <span id="metaBadge" class="meta-badge" hidden></span>
+            <button id="btnCopy" class="btn btn-small btn-ghost" hidden title="Copiar respuesta">
+              📋 Copiar
+            </button>
+          </div>
+        </div>
+
+        <div class="solution-body" id="solutionBody">
+          <div class="empty-solution">
+            <div class="empty-icon">✨</div>
+            <p>Las respuestas aparecerán aquí automáticamente en cuanto aparezca una pregunta o problema en la pantalla compartida.</p>
+          </div>
+        </div>
+
+        <div class="history-section" id="historySection">
+          <div class="history-header">
+            <h3>Historial reciente (<span id="historyCount">0</span>)</h3>
+            <button id="btnClearHistory" class="btn btn-small btn-ghost">Limpiar</button>
+          </div>
+          <div class="history-list" id="historyList"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Configuration Modal -->
+  <div class="modal-backdrop" id="configModal" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>⚙️ Configuración de IA</h3>
+        <button id="btnCloseModal" class="btn btn-ghost btn-small">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="cfgProvider">Proveedor de Visión</label>
+          <select id="cfgProvider">
+            <option value="gemini">Google Gemini (Recomendado — rápido y con capa gratuita)</option>
+            <option value="openai">OpenAI / OpenRouter / Groq (Compatible)</option>
+            <option value="ollama">Ollama Local (100% gratis, sin internet)</option>
+          </select>
+        </div>
+
+        <div class="form-group" id="apiKeyGroup">
+          <label for="cfgApiKey">API Key</label>
+          <input type="password" id="cfgApiKey" placeholder="Pega tu API Key aquí..." autocomplete="off" />
+          <small id="apiKeyHint">Tu clave se guarda localmente en este navegador (y opcionalmente en .env).</small>
+        </div>
+
+        <div class="form-group">
+          <label for="cfgModel">Modelo</label>
+          <input type="text" id="cfgModel" placeholder="gemini-3.5-flash-lite" />
+          <small id="modelHint">Ejemplos: gemini-3.5-flash-lite, gpt-4o-mini, qwen2.5vl</small>
+        </div>
+
+        <div class="form-group" id="baseUrlGroup" hidden>
+          <label for="cfgBaseUrl">URL Base (Opcional)</label>
+          <input type="text" id="cfgBaseUrl" placeholder="https://api.openai.com/v1" />
+          <small>Para OpenRouter usa <code>https://openrouter.ai/api/v1</code>; para Ollama usa <code>http://localhost:11434</code>.</small>
+        </div>
+
+        <div class="form-group">
+          <label for="cfgLanguage">Idioma de respuesta</label>
+          <select id="cfgLanguage">
+            <option value="Español">Español</option>
+            <option value="English">English</option>
+            <option value="Português">Português</option>
+            <option value="Français">Français</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="cfgCustom">Instrucciones adicionales (opcional)</label>
+          <textarea id="cfgCustom" rows="2" placeholder="Ej: Sé muy breve, dame primero la opción correcta..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="cfgBankContent">📚 Banco de Preguntas (Base local)</label>
+          <textarea id="cfgBankContent" rows="5" placeholder="Pregunta -> Respuesta correcta"></textarea>
+          <small>Formato: una pregunta y su respuesta por línea. Se usa automáticamente si "📚 Banco" está activo.</small>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="cfgSaveEnv" checked />
+          <span>Guardar también en archivo local <code>.env</code> del servidor</span>
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <button id="btnCancelConfig" class="btn btn-secondary">Cancelar</button>
+        <button id="btnSaveConfig" class="btn btn-primary">Guardar configuración</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Libraries for Markdown, Code Highlight & LaTeX -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@14.1.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

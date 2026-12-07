@@ -1,0 +1,52 @@
+# Banco de Preguntas Unidad 3 — Diseño Interfaz Hombre Máquina (HCI)
+
+1. ¿Cuál de las siguientes afirmaciones describe una limitación estructural del paradigma clásico WIMP frente a las interfaces inteligentes? -> Se basa en pantallas estáticas 2D y layouts de codificación rígida.
+2. Dentro de la anatomía del componente inteligente, ¿a qué alude específicamente la propiedad denominada "Algorítmico"? -> A la optimización matemática rigurosa de los layouts de la pantalla.
+3. En el flujo automatizado para procesar bocetos de baja fidelidad, ¿qué función cumplen las transformaciones morfológicas iniciales? -> Procesar la imagen escaneada mediante operaciones de erosión y dilatación.
+4. ¿Cómo se evalúa matemáticamente la distribución de elementos en la optimización algorítmica de layouts de interfaz? -> Mediante el uso de funciones de costo cuantitativas.
+5. En el modelado cognitivo y predictivo de interfaces funcionales, ¿cuál es el objetivo primordial de la Inferencia Activa? -> Minimizar la sorpresa del sistema anticipando intenciones.
+6. En la generación dinámica modular para ecosistemas IoT, ¿qué herramienta visual se emplea para orquestar los flujos de datos? -> Node-RED.
+7. En las interfaces multimodales conversacionales, ¿qué función cumple el denominado "Modelo de Tarea"? -> Proporcionar un marco conceptual unificado independiente del canal.
+8. En la arquitectura multimodal unificada, ¿qué función desempeña el bloque de Core Lógico y Adaptador NLU? -> Comprender el lenguaje natural y gestionar el estado del sistema.
+9. ¿Cuáles son las tres capas que integran la estructura jerárquica del ecosistema de UI inteligente? -> Capa de Estructura, Capa de Construcción y Capa de Interacción.
+10. ¿Cuál es uno de los principales propósitos estratégicos del prototipado temprano en la disciplina de HCI? -> Materializar ideas rápidamente y reducir costos futuros de desarrollo.
+11. En el espectro de fidelidad de prototipos, ¿qué rasgo define conceptualmente a un prototipo de baja fidelidad? -> Es rápido de construir, económico, descartable y de estructura simple.
+12. Según las fuentes del curso, ¿cuál de las siguientes herramientas corresponde a la categoría de baja fidelidad? -> MockupScreens.
+13. En la evolución de los paradigmas de interacción humano-computador, ¿qué define a las Interfaces Híbridas? -> La articulación de la precisión de WIMP con la naturalidad de NUI.
+14. ¿Cuál de los siguientes elementos forma parte esencial del prototipado de interfaces inteligentes? -> Componentes adaptativos basados en IA y respuestas contextuales.
+15. Dentro de los fundamentos de pruebas rápidas, ¿qué evalúa específicamente la métrica denominada "Learnability"? -> La facilidad y rapidez con la que el usuario aprende a usar el sistema.
+16. ¿Cuáles son las metodologías que conforman la denominada Tríada de Métodos de Evaluación de usabilidad? -> Inspección experta, pruebas de laboratorio y reportes subjetivos.
+17. En una evaluación heurística estándar, ¿cuántos expertos se recomienda involucrar para detectar cerca del 75% de los problemas? -> Un grupo de 3 a 5 evaluadores expertos.
+18. ¿Cuál es el rango numérico de la escala estandarizada utilizada en la evaluación heurística para medir la severidad de un error? -> De 0 a 4 niveles de severidad.
+19. ¿Cuál es el orden secuencial de las tres etapas que componen el Ciclo de Pruebas de Usabilidad con Usuarios? -> Definir, Conducir y Analizar.
+20. Al redactar instrucciones para los escenarios de prueba en laboratorio, ¿qué directriz metodológica debe aplicarse? -> Plantear metas claras y contextualizadas con un lenguaje neutro y sin sesgo.
+21. ¿En qué consiste el método empírico de recolección de datos denominado "Pensamiento en Voz Alta" (Think-Aloud)? -> En que el usuario verbaliza en tiempo real sus pensamientos y decisiones.
+22. ¿Cuál es la principal ventaja técnica del registro de archivos de historial (Logs) en pruebas de usabilidad? -> Proporcionar datos cuantitativos precisos, objetivos y escalables.
+23. ¿Qué evalúa concretamente el cuestionario estandarizado NASA-TLX al aplicarse tras una prueba interactiva? -> La carga cognitiva y el esfuerzo multidimensional percibido.
+24. En la clasificación funcional de pruebas de usabilidad, ¿cuál es el objetivo fundamental de una prueba de "Exploración"? -> Evaluar la comprensión temprana del modelo conceptual del sistema.
+25. Según la matriz de decisión metodológica de pruebas, ¿qué técnica se destaca por su alta rapidez y bajo costo relativo? -> La Evaluación Heurística.
+26. ¿Por qué el paradigma clásico WIMP genera dificultades al trasladarse de forma directa a entornos inmersivos de AR/VR? -> Porque impone una alta carga cognitiva al forzar interfaces planas 2D en espacios 3D.
+27. En el diseño de Interfaces Naturales (NUI) para Realidad Aumentada, ¿qué mecanismo permite la selección espacial intuitiva? -> La combinación de seguimiento de mirada (eye tracking) y gestos manuales.
+28. En el flujo operativo de una Interfaz Conversacional Inteligente (CUI), ¿qué etapa sigue tras el procesamiento de lenguaje natural (NLP)? -> El análisis de contexto del usuario y del entorno.
+29. Dentro de un CUI, ¿cuáles son los dos procesos analíticos derivados directamente del análisis contextual? -> La extracción de intención y la identificación de entidades.
+30. En el continuo de integración multimodal, ¿qué distingue al nivel de Fase 1? -> La separación total y funcionamiento en silos de la GUI y el chatbot.
+31. En la Fase 3 del continuo multimodal, ¿cómo interactúan los diferentes actores del sistema interactivo? -> Existe una integración y sincronización bidireccional entre usuario, bot y GUI.
+32. ¿Cuál es la principal ventaja cognitiva de articular un CUI con una GUI en pantallas con visualización de datos complejos? -> Combinar la capacidad de guía conversacional con la manipulación directa.
+33. ¿Qué postula el principio de diseño multimodal "Mostrar, no solo contar"? -> Priorizar el soporte visual y contextual en lugar de depender únicamente de texto explicativo.
+34. ¿Cuál es el propósito del principio de diseño multimodal "Foco en el canal dominante"? -> Establecer una jerarquía clara entre canales para prevenir la sobrecarga cognitiva.
+35. En el contexto de generación de interfaces con IA, ¿cómo se transforma el flujo tradicional de diseño y desarrollo? -> Las redes neuronales actúan como puente automatizado entre bocetos y código.
+36. En las arquitecturas generativas de UI, ¿qué función cumple un Lenguaje Específico de Dominio (DSL)? -> Servir como representación intermedia formal para describir jerarquías de interfaz.
+37. Al procesar bocetos de interfaz hechos a mano, ¿qué red neuronal se encarga de clasificar los componentes visuales detectados? -> Red Neuronal Convolucional (CNN).
+38. ¿Qué formato de estructura de datos intermedia genera la herramienta Sketch2Code para estructurar los elementos clasificados? -> Un archivo JSON estructurado en forma de árbol jerárquico.
+39. En el modelo generativo Pix2Code, ¿qué tipo de arquitectura neuronal se utiliza para capturar la coherencia y contexto del código? -> Redes recurrentes LSTM (Long Short-Term Memory).
+40. Según las métricas experimentales reportadas en las fuentes, ¿qué nivel de precisión estructural alcanza el modelo Pix2Code? -> Superior al 70%.
+41. ¿Cuál es el paso inicial en el pipeline algorítmico de extracción visual a partir de imágenes o capturas de UI? -> El preprocesamiento de la imagen para atenuar ruido y normalizar la entrada.
+42. En los entornos avanzados de desarrollo asistido por IA, ¿de qué forma colaboran los modelos generativos conversacionales? -> Generando y refinando código de interfaz a través de interacciones en lenguaje natural.
+43. ¿Qué característica define a las plataformas de desarrollo Low-Code impulsadas por inteligencia artificial? -> El uso de interfaces de modelado visual complementadas con generación automática.
+44. En la entrega de interfaces adaptativas desde la nube, ¿cómo se transmiten dinámicamente las vistas al cliente? -> Mediante esquemas modulares en formato JSON ajustados al contexto del usuario.
+45. Dentro de las directrices de interacción Humano-IA, ¿qué principio técnico es indispensable frente al carácter probabilístico de la IA? -> Implementar mecanismos ágiles y eficientes de recuperación y corrección manual.
+46. Frente a la adopción de herramientas de IA generativa de interfaces, ¿cómo evoluciona el perfil profesional del desarrollador? -> Transita de codificador artesanal a arquitecto de soluciones y orquestador UX.
+47. En el pipeline generativo sintetizado en las fuentes, ¿qué componente articula la etapa de ideación con la fase de despliegue? -> Los blueprints algorítmicos y modelos automatizados de IA.
+48. En la Matriz de Interacción Inteligente presentada en las fuentes, ¿qué cuadrante ocupan las NUI en Realidad Aumentada? -> Interacción espacial y encarnada con orientación directa del usuario.
+49. En la Matriz de Interacción Inteligente, ¿qué caracteriza al cuadrante correspondiente a los Sistemas Generativos con IA? -> Alta autonomía algorítmica y adaptación contextual en espacios avanzados.
+50. Según la visión prospectiva del diseño de interacción, ¿cuál es el horizonte de integración entre usuario, IA y entorno espacial? -> La fusión contextual donde la interfaz física desaparece y se integra al entorno.
