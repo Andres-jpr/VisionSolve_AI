@@ -16,13 +16,17 @@ Programa web local que comparte tu pantalla, detecta automáticamente cuando apa
   - **Ollama Local** (`qwen2.5vl`, `llama3.2-vision`, etc., 100% gratis y sin internet).
 - **Historial de sesión**: Guarda las respuestas recientes para consultarlas en cualquier momento.
 
+## Requisitos previos
+
+- **Python 3.10 o superior** ([python.org/downloads](https://www.python.org/downloads/) — al instalar en Windows, marca **"Add Python to PATH"**).
+
 ## Cómo iniciar
 
-1. Haz doble clic en `iniciar.bat` (o ejecuta en terminal):
+1. Haz doble clic en `iniciar.bat` (la primera vez instalará automáticamente las dependencias y abrirá el navegador en `http://localhost:8765` en cuanto el servidor esté listo).
+   También puedes iniciarlo manualmente en terminal:
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8765
    ```
-2. Se abrirá `http://localhost:8765` en tu navegador.
 3. Haz clic en **⚙️ Configurar** para pegar tu API Key (por ejemplo de [Google AI Studio](https://aistudio.google.com/apikey)) o seleccionar **Ollama Local**.
 4. Haz clic en **🖥️ Compartir Pantalla**, selecciona la ventana, pestaña o monitor donde están tus preguntas y listo: el programa leerá y resolverá todo automáticamente conforme cambie la pantalla.
 
