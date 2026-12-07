@@ -548,8 +548,15 @@ function startWatcherLoop() {
     );
     const workerUrl = URL.createObjectURL(workerBlob);
     watchWorker = new Worker(workerUrl);
-    URL.revokeObjectURL(workerUrl);
     watchWorker.onmessage = watcherTick;
+    watchWorker.onerror = () => {
+      if (watchWorker) {
+        watchWorker.terminate();
+        watchWorker = null;
+      }
+      if (!watchTimer) watchTimer = setInterval(watcherTick, 120);
+    };
+    setTimeout(() => URL.revokeObjectURL(workerUrl), 2000);
   } catch {
     watchTimer = setInterval(watcherTick, 120);
   }
@@ -607,6 +614,9 @@ async function startScreenShare() {
     screenVideo.onloadedmetadata = () => {
       startWatcherLoop();
     };
+    if (screenVideo.readyState >= 1) {
+      startWatcherLoop();
+    }
   } catch (err) {
     if (err.name !== "AbortError") {
       setStatus("error", "No se pudo compartir la pantalla");
@@ -1019,10 +1029,14 @@ btnSolveNow.addEventListener("click", () => solveCurrentFrame("manual"));
 
 btnCopy.addEventListener("click", async () => {
   if (!lastRawAnswer) return;
-  await navigator.clipboard.writeText(lastRawAnswer);
-  const old = btnCopy.textContent;
-  btnCopy.textContent = "✅ Copiado";
-  setTimeout(() => (btnCopy.textContent = old), 1400);
+  try {
+    await navigator.clipboard.writeText(lastRawAnswer);
+    const old = btnCopy.textContent;
+    btnCopy.textContent = "✅ Copiado";
+    setTimeout(() => (btnCopy.textContent = old), 1400);
+  } catch {
+    // Fallback ignored if clipboard API is unavailable
+  }
 });
 
 btnClearHistory.addEventListener("click", () => {
