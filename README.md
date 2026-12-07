@@ -16,14 +16,13 @@ Programa web local que comparte tu pantalla, detecta automáticamente cuando apa
   - **Ollama Local** (`qwen2.5vl`, `llama3.2-vision`, etc., 100% gratis y sin internet).
 - **Historial de sesión**: Guarda las respuestas recientes para consultarlas en cualquier momento.
 
-## Requisitos previos
+## Instalación y uso (100% automático)
 
-- **Python 3.10 o superior** ([python.org/downloads](https://www.python.org/downloads/) — al instalar en Windows, marca **"Add Python to PATH"**).
+No necesitas instalar nada antes.
 
-## Cómo iniciar
-
-1. Haz doble clic en `iniciar.bat` (la primera vez instalará automáticamente las dependencias y abrirá el navegador en `http://localhost:8765` en cuanto el servidor esté listo).
-   También puedes iniciarlo manualmente en terminal:
+1. Descarga o clona este repositorio.
+2. Haz doble clic en `iniciar.bat` — si no tienes Python, lo descargará e instalará automáticamente, instalará las dependencias y abrirá el navegador en `http://localhost:8765`.
+   *(Opcional, en terminal si ya tienes Python y `.venv`)*:
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8765
    ```
