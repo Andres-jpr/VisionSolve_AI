@@ -32,8 +32,8 @@
           <span id="btnShareIcon">🖥️</span>
           <span id="btnShareText">Compartir Pantalla</span>
         </button>
-        <button id="btnListenAudio" class="btn btn-secondary" title="Escuchar audio del sistema (al compartir) o micrófono para responder preguntas habladas">
-          🎧 Escuchar Audio: OFF
+        <button id="btnListenAudio" class="btn btn-secondary" title="Escucha el sonido de tu computadora (reuniones Zoom/Meet/Discord/videos) y responde preguntas al instante">
+          🔊 Audio Reunión (PC): OFF
         </button>
         <button id="btnPause" class="btn btn-secondary" disabled title="Pausar o reanudar la detección automática">
           ⏸️ Pausar
@@ -120,6 +120,9 @@
               <span>⚡ Modo Rápido</span>
             </label>
             <div id="subjectBanksContainer" class="subject-banks"></div>
+            <button id="btnOpenPdfModal" class="btn btn-small btn-secondary" title="Subir un PDF con preguntas resueltas o apuntes">
+              📄 Subir PDF
+            </button>
             <span class="hint-text" id="providerSummary">Gemini (gemini-3.5-flash-lite)</span>
           </div>
           <button id="btnSolveNow" class="btn btn-small btn-secondary" disabled>
@@ -225,6 +228,32 @@
       <div class="modal-footer">
         <button id="btnCancelConfig" class="btn btn-secondary">Cancelar</button>
         <button id="btnSaveConfig" class="btn btn-primary">Guardar configuración</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PDF Upload Modal -->
+  <div class="modal-backdrop" id="pdfModal" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>📄 Subir PDF de preguntas o apuntes</h3>
+        <button id="btnClosePdfModal" class="btn btn-ghost btn-small">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="pdfFileInput">Archivo PDF</label>
+          <input type="file" id="pdfFileInput" accept=".pdf,application/pdf" />
+          <small>El programa extraerá el texto y las preguntas resueltas del PDF para usarlas al instante.</small>
+        </div>
+        <div class="form-group">
+          <label for="pdfNameInput">Nombre de la materia / documento</label>
+          <input type="text" id="pdfNameInput" placeholder="Ej: Base de Datos Unidad 2" />
+        </div>
+        <div id="pdfUploadStatus" class="hint-text"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelPdf" class="btn btn-secondary">Cancelar</button>
+        <button id="btnUploadPdf" class="btn btn-primary">Subir y activar</button>
       </div>
     </div>
   </div>

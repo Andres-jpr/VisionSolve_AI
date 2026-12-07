@@ -40,6 +40,14 @@ const settleDelayLabel = document.getElementById("settleDelayLabel");
 const providerSummary = document.getElementById("providerSummary");
 const fastModeToggle = document.getElementById("fastModeToggle");
 const subjectBanksContainer = document.getElementById("subjectBanksContainer");
+const btnOpenPdfModal = document.getElementById("btnOpenPdfModal");
+const pdfModal = document.getElementById("pdfModal");
+const btnClosePdfModal = document.getElementById("btnClosePdfModal");
+const btnCancelPdf = document.getElementById("btnCancelPdf");
+const btnUploadPdf = document.getElementById("btnUploadPdf");
+const pdfFileInput = document.getElementById("pdfFileInput");
+const pdfNameInput = document.getElementById("pdfNameInput");
+const pdfUploadStatus = document.getElementById("pdfUploadStatus");
 
 const solutionBody = document.getElementById("solutionBody");
 const metaBadge = document.getElementById("metaBadge");
@@ -108,19 +116,40 @@ function saveBankPrefs() {
 function renderBankButtons() {
   subjectBanksContainer.innerHTML = "";
   banksList.forEach((bank) => {
+    const wrap = document.createElement("span");
+    wrap.className = "bank-chip-wrap";
+
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `toggle-chip bank-btn${bank.enabled ? "" : " off"}`;
     btn.title = bank.enabled
-      ? `Clic para desactivar cuestionario de ${bank.name}`
-      : `Clic para activar cuestionario de ${bank.name}`;
-    btn.textContent = `${bank.enabled ? "✅" : "🚫"} ${bank.name} (${bank.count})`;
+      ? `Clic para desactivar ${bank.name}`
+      : `Clic para activar ${bank.name}`;
+    const countLabel = bank.is_custom ? "PDF" : String(bank.count);
+    btn.textContent = `${bank.enabled ? "✅" : "🚫"} ${bank.name} (${countLabel})`;
     btn.addEventListener("click", () => {
       bank.enabled = !bank.enabled;
       saveBankPrefs();
       renderBankButtons();
+      syncSystemAudioConfig();
     });
-    subjectBanksContainer.appendChild(btn);
+    wrap.appendChild(btn);
+
+    if (bank.is_custom) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "bank-del-btn";
+      delBtn.title = `Eliminar PDF "${bank.name}"`;
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", async () => {
+        await fetch(`/api/banks/${bank.id}`, { method: "DELETE" });
+        await refreshBanksFromServer();
+        syncSystemAudioConfig();
+      });
+      wrap.appendChild(delBtn);
+    }
+
+    subjectBanksContainer.appendChild(wrap);
   });
 }
 
@@ -706,26 +735,173 @@ function stopAudioListening() {
   audioOnlyStream = null;
   ownMicStream = false;
   btnListenAudio.classList.remove("btn-listening");
-  btnListenAudio.textContent = "🎧 Escuchar Audio: OFF";
+  btnListenAudio.textContent = "🔊 Audio Reunión (PC): OFF";
   audioBar.style.width = "0%";
   audioValue.textContent = "OFF";
 }
 
+// --- Windows PC System Audio Loopback (Zoom / Meet / Discord / Videos) ---
+let isSystemLoopbackActive = false;
+let systemAudioPollTimer = null;
+let lastAudioEventId = 0;
+
+async function syncSystemAudioConfig() {
+  if (!isSystemLoopbackActive) return;
+  try {
+    await fetch("/api/system-audio/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        language: config.language || "Español",
+        fast_mode: fastModeToggle.checked,
+        active_banks: banksList.filter((b) => b.enabled).map((b) => b.id),
+      }),
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+fastModeToggle.addEventListener("change", syncSystemAudioConfig);
+
+async function startSystemLoopback() {
+  try {
+    const resp = await fetch("/api/system-audio/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: config.provider,
+        model: config.model || DEFAULT_MODELS[config.provider],
+        api_key: config.apiKey || null,
+        language: config.language || "Español",
+        fast_mode: fastModeToggle.checked,
+        active_banks: banksList.filter((b) => b.enabled).map((b) => b.id),
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.detail || `Error HTTP ${resp.status}`);
+    }
+
+    isSystemLoopbackActive = true;
+    btnListenAudio.classList.add("btn-listening");
+    btnListenAudio.textContent = "🔊 Audio Reunión (PC): ON";
+    setStatus("watching", `🔊 Escuchando audio de PC (${data.device || "Altavoces"})`);
+
+    systemAudioPollTimer = setInterval(async () => {
+      if (!isSystemLoopbackActive) return;
+      try {
+        const stResp = await fetch(`/api/system-audio/status?since=${lastAudioEventId}`);
+        if (!stResp.ok) return;
+        const st = await stResp.json();
+        audioBar.style.width = `${st.level_pct || 0}%`;
+        audioValue.textContent = st.busy ? "🤖" : st.is_speaking ? "🗣️" : `${st.level_pct || 0}%`;
+
+        for (const ev of st.events || []) {
+          lastAudioEventId = Math.max(lastAudioEventId, ev.id || 0);
+          if (ev.type === "answer" && ev.answer) {
+            lastRawAnswer = ev.answer;
+            renderMarkdownWithMath(ev.answer);
+            metaBadge.textContent = `🔊 Audio PC · ${ev.model} · ${(ev.elapsed_ms / 1000).toFixed(2)}s`;
+            metaBadge.hidden = false;
+            btnCopy.hidden = false;
+            addToHistory(ev.answer, `Audio PC · ${ev.model}`, ev.elapsed_ms);
+            setStatus("watching", "🔊 Pregunta de reunión resuelta");
+          } else if (ev.type === "error" && ev.error) {
+            setStatus("error", `Audio PC: ${ev.error}`);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 350);
+  } catch (err) {
+    setStatus("error", `No se pudo iniciar audio PC: ${err.message}`);
+  }
+}
+
+async function stopSystemLoopback() {
+  isSystemLoopbackActive = false;
+  if (systemAudioPollTimer) {
+    clearInterval(systemAudioPollTimer);
+    systemAudioPollTimer = null;
+  }
+  try {
+    await fetch("/api/system-audio/stop", { method: "POST" });
+  } catch {
+    // Ignore
+  }
+  btnListenAudio.classList.remove("btn-listening");
+  btnListenAudio.textContent = "🔊 Audio Reunión (PC): OFF";
+  audioBar.style.width = "0%";
+  audioValue.textContent = "OFF";
+  if (!mediaStream) {
+    setStatus("idle", "Listo para compartir pantalla");
+  }
+}
+
 btnListenAudio.addEventListener("click", async () => {
+  if (isSystemLoopbackActive) {
+    await stopSystemLoopback();
+    return;
+  }
   if (isAudioListening) {
     stopAudioListening();
     return;
   }
-  // Prefer system/tab audio if screen share already has an audio track
-  if (mediaStream && mediaStream.getAudioTracks().length > 0) {
-    startAudioListening(new MediaStream([mediaStream.getAudioTracks()[0]]), false);
+  await startSystemLoopback();
+});
+
+// --- PDF Upload Modal ---
+function closePdfModal() {
+  pdfModal.hidden = true;
+  pdfUploadStatus.textContent = "";
+}
+
+btnOpenPdfModal.addEventListener("click", () => {
+  pdfFileInput.value = "";
+  pdfNameInput.value = "";
+  pdfUploadStatus.textContent = "";
+  pdfModal.hidden = false;
+});
+
+btnClosePdfModal.addEventListener("click", closePdfModal);
+btnCancelPdf.addEventListener("click", closePdfModal);
+pdfModal.addEventListener("click", (e) => {
+  if (e.target === pdfModal) closePdfModal();
+});
+
+pdfFileInput.addEventListener("change", () => {
+  const f = pdfFileInput.files[0];
+  if (f && !pdfNameInput.value.trim()) {
+    pdfNameInput.value = f.name.replace(/\.pdf$/i, "");
+  }
+});
+
+btnUploadPdf.addEventListener("click", async () => {
+  const file = pdfFileInput.files[0];
+  if (!file) {
+    pdfUploadStatus.textContent = "Selecciona un archivo .pdf primero.";
     return;
   }
+  btnUploadPdf.disabled = true;
+  pdfUploadStatus.textContent = "Extrayendo texto del PDF...";
   try {
-    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    startAudioListening(micStream, true);
-  } catch {
-    setStatus("error", "No se pudo acceder al micrófono (o marca 'Compartir audio' al compartir pantalla)");
+    const form = new FormData();
+    form.append("file", file);
+    form.append("name", pdfNameInput.value.trim());
+    const resp = await fetch("/api/upload-pdf", { method: "POST", body: form });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.detail || "No se pudo procesar el PDF.");
+    }
+    await refreshBanksFromServer();
+    syncSystemAudioConfig();
+    closePdfModal();
+  } catch (err) {
+    pdfUploadStatus.textContent = `Error: ${err.message}`;
+  } finally {
+    btnUploadPdf.disabled = false;
   }
 });
 

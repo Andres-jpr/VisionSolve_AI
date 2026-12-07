@@ -471,6 +471,27 @@ body {
   text-decoration: line-through;
 }
 
+.bank-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bank-del-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.72rem;
+  padding: 2px 5px;
+  border-radius: 999px;
+}
+
+.bank-del-btn:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.18);
+}
+
 .toggle-chip input {
   accent-color: var(--primary);
   cursor: pointer;

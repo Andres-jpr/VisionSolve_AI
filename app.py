@@ -1,5 +1,9 @@
+import asyncio
+import base64
+import io
 import json
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -7,34 +11,45 @@ from typing import Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from pypdf import PdfReader
+
+from system_audio import SystemAudioListener
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 ENV_PATH = BASE_DIR / ".env"
 KNOWLEDGE_DIR = BASE_DIR / "knowledge"
+MANIFEST_PATH = KNOWLEDGE_DIR / "manifest.json"
 
-SUBJECT_BANKS = {
-    "hci": {"name": "Hombre Máquina (HCI)", "file": "hci.txt"},
-    "funcional": {"name": "Prog. Funcional", "file": "funcional.txt"},
+BUILTIN_BANKS = {
+    "hci": {"name": "Hombre Máquina (HCI)", "file": "hci.txt", "is_custom": False},
+    "funcional": {"name": "Prog. Funcional", "file": "funcional.txt", "is_custom": False},
 }
 
 load_dotenv(ENV_PATH)
+
+system_listener = SystemAudioListener()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.http = httpx.AsyncClient(timeout=60.0)
+    app.state.audio_events = []
+    app.state.audio_event_seq = 0
+    app.state.audio_cfg = {}
+    app.state.audio_busy = False
     try:
         yield
     finally:
+        system_listener.stop()
         await app.state.http.aclose()
 
 
-app = FastAPI(title="VisionSolve AI", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="VisionSolve AI", version="1.2.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 DEFAULT_MODELS = {
@@ -110,8 +125,30 @@ def _parse_base64_image(image_data: str) -> tuple[str, str]:
     return "image/jpeg", image_data.strip()
 
 
+def _load_custom_manifest() -> dict:
+    if MANIFEST_PATH.exists():
+        try:
+            return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_custom_manifest(data: dict) -> None:
+    KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
+    MANIFEST_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _get_all_banks() -> dict:
+    combined = dict(BUILTIN_BANKS)
+    for bid, meta in _load_custom_manifest().items():
+        if bid not in combined:
+            combined[bid] = {**meta, "is_custom": True}
+    return combined
+
+
 def _load_bank_text(bank_id: str) -> str:
-    meta = SUBJECT_BANKS.get(bank_id)
+    meta = _get_all_banks().get(bank_id)
     if not meta:
         return ""
     path = KNOWLEDGE_DIR / meta["file"]
@@ -139,9 +176,10 @@ def _build_system_prompt(
             "Asegúrate de leer bien la letra (A/B/C/D) que aparece en pantalla para esa respuesta."
         )
 
+    all_banks = _get_all_banks()
     bank_sections = []
     for bank_id in active_banks:
-        meta = SUBJECT_BANKS.get(bank_id)
+        meta = all_banks.get(bank_id)
         text = _load_bank_text(bank_id)
         if meta and text:
             bank_sections.append(f"### {meta['name']}\n{text}")
@@ -304,18 +342,19 @@ async def health():
         "env_provider": env_provider,
         "env_model": env_model or DEFAULT_MODELS.get(env_provider, ""),
         "env_base_url": env_base_url,
-        "has_bank": any(_load_bank_text(bid) for bid in SUBJECT_BANKS),
+        "has_bank": any(_load_bank_text(bid) for bid in _get_all_banks()),
     }
 
 
 @app.get("/api/banks")
 async def get_banks():
     banks = []
-    for bank_id, meta in SUBJECT_BANKS.items():
+    for bank_id, meta in _get_all_banks().items():
         text = _load_bank_text(bank_id)
         banks.append({
             "id": bank_id,
             "name": meta["name"],
+            "is_custom": bool(meta.get("is_custom", False)),
             "count": _count_bank_questions(text),
             "content": text,
         })
@@ -324,7 +363,7 @@ async def get_banks():
 
 @app.post("/api/banks/{bank_id}")
 async def save_bank(bank_id: str, req: BankRequest):
-    meta = SUBJECT_BANKS.get(bank_id)
+    meta = _get_all_banks().get(bank_id)
     if not meta:
         raise HTTPException(status_code=404, detail="Materia no encontrada.")
     path = KNOWLEDGE_DIR / meta["file"]
@@ -332,6 +371,69 @@ async def save_bank(bank_id: str, req: BankRequest):
     cleaned = req.content.strip() + "\n" if req.content.strip() else ""
     path.write_text(cleaned, encoding="utf-8")
     return {"saved": True, "id": bank_id, "count": _count_bank_questions(cleaned)}
+
+
+@app.delete("/api/banks/{bank_id}")
+async def delete_bank(bank_id: str):
+    if bank_id in BUILTIN_BANKS:
+        raise HTTPException(status_code=400, detail="Los bancos base no se pueden eliminar (puedes desactivarlos con un clic).")
+    manifest = _load_custom_manifest()
+    meta = manifest.pop(bank_id, None)
+    if not meta:
+        raise HTTPException(status_code=404, detail="PDF/Materia no encontrada.")
+    _save_custom_manifest(manifest)
+    file_path = KNOWLEDGE_DIR / meta["file"]
+    if file_path.exists():
+        file_path.unlink()
+    return {"deleted": True, "id": bank_id}
+
+
+@app.post("/api/upload-pdf")
+async def upload_pdf(file: UploadFile = File(...), name: str = Form("")):
+    if not (file.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Por favor sube un archivo .pdf válido.")
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="El archivo PDF está vacío.")
+
+    try:
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages_text = []
+        for idx, page in enumerate(reader.pages, start=1):
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                pages_text.append(f"--- Página {idx} ---\n{txt}")
+        extracted = "\n\n".join(pages_text).strip()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"No se pudo leer el PDF: {exc}")
+
+    if not extracted:
+        raise HTTPException(
+            status_code=400,
+            detail="El PDF no contiene texto extraíble (puede ser un PDF escaneado como imagen).",
+        )
+
+    display_name = name.strip() or Path(file.filename or "Documento").stem
+    slug = re.sub(r"[^a-z0-9]+", "_", display_name.lower()).strip("_") or "pdf"
+    bank_id = f"pdf_{slug}_{int(time.time()) % 10000}"
+    filename = f"{bank_id}.txt"
+
+    KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
+    header = f"# PDF: {display_name}\n\n"
+    (KNOWLEDGE_DIR / filename).write_text(header + extracted + "\n", encoding="utf-8")
+
+    manifest = _load_custom_manifest()
+    manifest[bank_id] = {"name": display_name, "file": filename}
+    _save_custom_manifest(manifest)
+
+    return {
+        "uploaded": True,
+        "id": bank_id,
+        "name": display_name,
+        "pages": len(reader.pages),
+        "chars": len(extracted),
+    }
 
 
 @app.post("/api/save-config")
@@ -491,10 +593,26 @@ async def solve_stream(req: SolveRequest):
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
-@app.post("/api/solve-audio")
-async def solve_audio(req: AudioSolveRequest):
+class SystemAudioConfigRequest(BaseModel):
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    language: str = "Español"
+    fast_mode: bool = False
+    active_banks: list[str] = Field(default_factory=lambda: ["hci", "funcional"])
+
+
+async def _solve_audio_raw(
+    mime_type: str,
+    b64_audio: str,
+    provider: str,
+    api_key: str,
+    model: str,
+    language: str,
+    fast_mode: bool,
+    active_banks: list[str],
+) -> tuple[str, bool, int]:
     start = time.perf_counter()
-    provider, api_key, model, _ = _resolve_runtime_config(req)
     if provider != "gemini":
         raise HTTPException(
             status_code=400,
@@ -503,25 +621,22 @@ async def solve_audio(req: AudioSolveRequest):
     if not api_key:
         raise HTTPException(status_code=400, detail="Falta la API Key de Gemini.")
 
-    mime_type, b64_audio = _parse_base64_image(req.audio_data)
-    if not b64_audio:
-        raise HTTPException(status_code=400, detail="El audio enviado está vacío.")
-
+    all_banks = _get_all_banks()
     bank_sections = []
-    for bank_id in req.active_banks:
-        meta = SUBJECT_BANKS.get(bank_id)
+    for bank_id in active_banks:
+        meta = all_banks.get(bank_id)
         text = _load_bank_text(bank_id)
         if meta and text:
             bank_sections.append(f"### {meta['name']}\n{text}")
-    banks_block = ("\n\nBANCOS DE PREGUNTAS ACTIVOS:\n" + "\n\n".join(bank_sections)) if bank_sections else ""
+    banks_block = ("\n\nBANCOS DE PREGUNTAS Y DOCUMENTOS ACTIVOS:\n" + "\n\n".join(bank_sections)) if bank_sections else ""
 
     audio_prompt = (
-        f"Eres VisionSolve AI escuchando el audio de la computadora del usuario en idioma {req.language}.\n"
+        f"Eres VisionSolve AI escuchando el audio de la computadora / reunión del usuario en idioma {language}.\n"
         "Escucha el fragmento de audio:\n"
-        "1. Si escuchas una PREGUNTA, ejercicio, duda académica, código o consulta (de un profesor, video, llamada o banco de preguntas):\n"
+        "1. Si escuchas una PREGUNTA, ejercicio, duda técnica o consulta dirigida al usuario o en una reunión/clase/video:\n"
         "   - Escribe primero brevemente lo que se preguntó: 🎙️ *\"...\"*\n"
-        "   - Luego da la **respuesta exacta** de inmediato (si coincide con un banco de preguntas activo, incluye el número de pregunta del banco y la respuesta exacta).\n"
-        "2. Si el audio es solo ruido, música, silencio o charla casual sin ninguna pregunta ni problema que resolver, responde ÚNICAMENTE con:\n"
+        "   - Luego da la **respuesta exacta y directa** de inmediato (si coincide con un banco o PDF activo, incluye el número de pregunta si aplica y la respuesta exacta).\n"
+        "2. Si el audio es solo ruido, música, silencio o conversación casual sin ninguna pregunta ni problema que resolver, responde ÚNICAMENTE con:\n"
         "[SIN_PREGUNTA]"
         + banks_block
     )
@@ -537,7 +652,7 @@ async def solve_audio(req: AudioSolveRequest):
                 ]
             }
         ],
-        "generationConfig": {"temperature": 0.1 if req.fast_mode else 0.2, "maxOutputTokens": 400 if req.fast_mode else 800},
+        "generationConfig": {"temperature": 0.1 if fast_mode else 0.2, "maxOutputTokens": 400 if fast_mode else 800},
     }
     client = _get_http_client()
     resp = await client.post(url, params={"key": api_key}, json=payload)
@@ -549,13 +664,123 @@ async def solve_audio(req: AudioSolveRequest):
         raise HTTPException(status_code=502, detail="Gemini no devolvió respuesta para el audio.")
     parts = candidates[0].get("content", {}).get("parts", [])
     answer = "".join(p.get("text", "") for p in parts).strip()
-
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     no_question = "[SIN_PREGUNTA]" in answer
+    return ("" if no_question else answer), no_question, elapsed_ms
+
+
+@app.post("/api/solve-audio")
+async def solve_audio(req: AudioSolveRequest):
+    provider, api_key, model, _ = _resolve_runtime_config(req)
+    mime_type, b64_audio = _parse_base64_image(req.audio_data)
+    if not b64_audio:
+        raise HTTPException(status_code=400, detail="El audio enviado está vacío.")
+
+    answer, no_question, elapsed_ms = await _solve_audio_raw(
+        mime_type, b64_audio, provider, api_key, model, req.language, req.fast_mode, req.active_banks
+    )
     return {
-        "answer": "" if no_question else answer,
+        "answer": answer,
         "no_question": no_question,
         "provider": provider,
         "model": model,
         "elapsed_ms": elapsed_ms,
+    }
+
+
+def _push_audio_event(payload: dict) -> None:
+    app.state.audio_event_seq += 1
+    payload["id"] = app.state.audio_event_seq
+    app.state.audio_events.append(payload)
+    if len(app.state.audio_events) > 30:
+        app.state.audio_events.pop(0)
+
+
+async def _handle_loopback_utterance(wav_bytes: bytes) -> None:
+    if app.state.audio_busy:
+        return
+    app.state.audio_busy = True
+    try:
+        cfg = app.state.audio_cfg or {}
+        load_dotenv(ENV_PATH, override=True)
+        provider = (cfg.get("provider") or os.getenv("AI_PROVIDER") or "gemini").strip().lower()
+        api_key = (cfg.get("api_key") or os.getenv("AI_API_KEY") or "").strip()
+        model = (cfg.get("model") or os.getenv("AI_MODEL") or DEFAULT_MODELS.get(provider, "gemini-3.5-flash-lite")).strip()
+        b64_wav = base64.b64encode(wav_bytes).decode("ascii")
+        answer, no_q, elapsed_ms = await _solve_audio_raw(
+            "audio/wav",
+            b64_wav,
+            provider,
+            api_key,
+            model,
+            cfg.get("language", "Español"),
+            bool(cfg.get("fast_mode", True)),
+            cfg.get("active_banks", list(_get_all_banks().keys())),
+        )
+        if not no_q and answer:
+            _push_audio_event({"type": "answer", "answer": answer, "model": model, "elapsed_ms": elapsed_ms})
+    except HTTPException as exc:
+        _push_audio_event({"type": "error", "error": exc.detail})
+    except Exception as exc:
+        _push_audio_event({"type": "error", "error": str(exc)})
+    finally:
+        app.state.audio_busy = False
+
+
+@app.post("/api/system-audio/start")
+async def start_system_audio(req: SystemAudioConfigRequest):
+    provider, api_key, model, _ = _resolve_runtime_config(req)
+    if provider != "gemini":
+        raise HTTPException(status_code=400, detail="El audio del sistema requiere Google Gemini.")
+    if not api_key:
+        raise HTTPException(status_code=400, detail="Falta la API Key de Gemini.")
+
+    app.state.audio_cfg = {
+        "provider": provider,
+        "api_key": api_key,
+        "model": model,
+        "language": req.language,
+        "fast_mode": req.fast_mode,
+        "active_banks": req.active_banks,
+    }
+    loop = asyncio.get_running_loop()
+
+    def on_utterance(wav_bytes: bytes) -> None:
+        loop.create_task(_handle_loopback_utterance(wav_bytes))
+
+    try:
+        device_name = system_listener.start(loop, on_utterance)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"started": True, "device": device_name}
+
+
+@app.post("/api/system-audio/config")
+async def update_system_audio_config(req: SystemAudioConfigRequest):
+    if app.state.audio_cfg is None:
+        app.state.audio_cfg = {}
+    app.state.audio_cfg["fast_mode"] = req.fast_mode
+    app.state.audio_cfg["active_banks"] = req.active_banks
+    app.state.audio_cfg["language"] = req.language
+    return {"updated": True}
+
+
+@app.post("/api/system-audio/stop")
+async def stop_system_audio():
+    system_listener.stop()
+    return {"stopped": True}
+
+
+@app.get("/api/system-audio/status")
+async def get_system_audio_status(since: int = 0):
+    events = [ev for ev in app.state.audio_events if ev["id"] > since]
+    return {
+        "running": system_listener.running,
+        "device_name": system_listener.device_name,
+        "level_pct": system_listener.level_pct,
+        "is_speaking": system_listener.is_speaking,
+        "busy": app.state.audio_busy,
+        "error": system_listener.last_error,
+        "events": events,
     }
