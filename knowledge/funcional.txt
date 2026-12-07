@@ -1,0 +1,52 @@
+# Banco de Preguntas — Programación Funcional (PF) · Unidad 3 y 4
+
+1. ¿Cómo concibe la metaprogramación funcional al código fuente del sistema? -> Como programas manipulando otros programas y tratando el código como datos puros.
+2. ¿Cuál es la 'Regla de Oro' en el diseño de decoradores funcionales? -> El código de la función original pura permanece 100% intacto e inmutable.
+3. ¿Cómo gestiona un decorador funcional los efectos secundarios como el logging o la auditoría? -> Manejando los efectos en el wrapper exterior y preservando la pureza de la función.
+4. ¿Qué permite el Patrón de Embellecimiento en la Categoría de Kleisli? -> Añadir metadatos al valor retornado sin alterar la entrada, facilitando composición.
+5. ¿Cuál es la estructura interna habitual de un decorador que recibe argumentos de configuración? -> Tres funciones anidadas que capturan la configuración, la función y los argumentos.
+6. ¿Qué beneficio aporta el patrón de Memoización implementado mediante decoradores? -> Almacenar en caché resultados de funciones puras para evitar cálculos redundantes.
+7. ¿Cómo se resuelve la pérdida de metadatos de la función original al aplicar un decorador? -> Copiando atributos como el nombre y docstring mediante herramientas como functools.wraps.
+8. ¿Qué orden de ejecución siguen los decoradores cuando se apilan de forma múltiple sobre una función? -> Se componen de adentro hacia afuera, aplicando primero el decorador más cercano a la función.
+9. ¿Qué limitación crítica presentan las estructuras de datos con evaluación impaciente (eager)? -> Ocupan memoria física inmediata para toda la colección, colapsando ante datos masivos.
+10. ¿Cuál es la principal ventaja de la Evaluación Lazy en relación con el uso de memoria? -> Mantiene un consumo de memoria constante O(1) al expandir datos únicamente bajo demanda.
+11. ¿Cómo opera la instrucción yield dentro de una función generadora funcional? -> Pausa el estado y contexto de la función, retornando un único valor bajo demanda.
+12. ¿Cómo permite la evaluación lazy manejar colecciones de dimensión infinita? -> Generando cada elemento solo en el instante en que es requerido por el consumidor.
+13. ¿En qué consiste la técnica transversal de Borrado Perezoso (Lazy Deletion)? -> En aplicar un marcado lógico (tombstone) para evitar reestructuraciones costosas inmediatas.
+14. ¿Qué sucede al componer múltiples operaciones funcionales sobre un pipeline de generadores? -> Los datos fluyen elemento por elemento a través de toda la tubería sin crear arreglos intermedios.
+15. ¿Qué representa un Thunk en el contexto de la evaluación diferida? -> Una función sin argumentos que encapsula una expresión para postergar su evaluación.
+16. ¿Cuál es un riesgo potencial asociado al uso descuidado de la evaluación lazy? -> La acumulación no deseada de computaciones pendientes que saturan la memoria (space leaks).
+17. ¿Cuál es la distinción conceptual precisa entre Concurrencia y Paralelismo? -> Concurrencia es la composición lógica de tareas; paralelismo es la ejecución física simultánea.
+18. ¿Por qué el modelo de programación imperativo clásico falla al escalar en sistemas concurrentes? -> Porque el estado mutable compartido provoca condiciones de carrera y deadlocks no componibles.
+19. ¿Qué postula la Ley de Amdahl respecto a la aceleración de un programa en arquitecturas paralelas? -> Que la aceleración máxima está limitada estrictamente por la fracción secuencial del programa.
+20. ¿Cómo elimina la inmutabilidad funcional los peligros de las condiciones de carrera? -> Permitiendo lecturas simultáneas seguras, ya que ningún dato puede ser alterado en memoria.
+21. ¿Cómo garantiza el Modelo de Actores la seguridad en el manejo de estados concurrentes? -> Aislando el estado en procesos ligeros que se comunican exclusivamente mediante mensajes.
+22. ¿Qué características presentan los hilos o procesos ligeros en plataformas como Erlang o Elixir? -> Son gestionados por la máquina virtual con bajo consumo de memoria y rápido arranque.
+23. ¿Qué alternativa funcional a los locks permite transacciones atómicas en memoria compartida? -> La Memoria Transaccional de Software (STM) con transacciones atómicas y rollback.
+24. ¿Qué fenómeno indeseado ocurre cuando múltiples hilos se bloquean esperando recursos mutuos? -> Interbloqueo o Deadlock.
+25. ¿Cómo aborda la programación funcional las operaciones asíncronas de entrada y salida? -> Modelando el tiempo como un dato y encapsulando valores eventuales en contenedores puros.
+26. ¿Cuáles son los tres estados inmutables que puede adoptar un contenedor monádico Future? -> Pendiente (en computación), Resuelto (éxito con valor) y Rechazado (fallo con error).
+27. ¿Qué problema del modelo de asincronía tradicional resuelve la composición con Futures? -> El 'Callback Hell' y la dispersión del manejo de errores en llamadas anidadas complejas.
+28. ¿Cuál es la función del operador FlatMap en el encadenamiento de tareas asíncronas? -> Aplanar contenedores anidados tipo Future[Future[T]], secuenciando tareas dependientes.
+29. ¿Qué diferencia existe entre el operador Map y el operador FlatMap sobre un contenedor Future? -> Map aplica una función T -> U resultando en Future[U]; FlatMap recibe T -> Future[U] y lo aplana.
+30. ¿Cómo opera la combinación de múltiples Futures independientes mediante combinadores como Promise.all o Future.sequence? -> Ejecuta las tareas en paralelo y resuelve exitosamente cuando todas culminan satisfactoriamente.
+31. ¿En qué se diferencia el contenedor Task del contenedor Future según la teoría funcional? -> Future es impaciente y corre de inmediato; Task es perezoso y no ejecuta hasta ser invocado.
+32. ¿Cómo se gestiona la recuperación ante errores en un flujo de Futures sin usar bloques try/catch? -> Usando combinadores como recover o catchError para proveer un camino funcional de rescate.
+33. ¿Cómo modela la Programación Reactiva a los flujos de eventos asíncronos? -> Como secuencias o flujos continuos sobre el tiempo que pueden transformarse con funciones puras.
+34. ¿Qué problema resuelve la técnica de Contrapresión (Backpressure) en sistemas reactivos? -> El desbordamiento de memoria cuando el productor emite datos más rápido de lo que el consumidor procesa.
+35. ¿En qué se diferencia el Testing Basado en Propiedades frente al testing unitario tradicional? -> Define leyes matemáticas del sistema y valida invariantes generando cientos de entradas aleatorias.
+36. ¿En qué consiste la técnica de 'Shrinking' (reducción) en el testing basado en propiedades? -> En simplificar automáticamente una entrada que falla hasta encontrar el caso borde mínimo que reproduce el error.
+37. ¿Por qué las funciones puras facilitan drásticamente la creación de pruebas de software? -> Porque al depender solo de sus entradas no requieren mocks, stubs ni configuraciones complejas de entorno.
+38. ¿Cuál es un ejemplo de propiedad matemática universal adecuada para ser evaluada en Property-Based Testing? -> La idempotencia o la reversibilidad de una operación de codificación y decodificación.
+39. ¿Cuál es uno de los cuatro pilares fundamentales del Manifiesto Reactivo para sistemas distribuidos? -> La Resiliencia, que permite mantenerse receptivo y tolerante ante fallos.
+40. ¿Cómo influye el desacoplamiento temporal de la programación reactiva en la experiencia del usuario? -> Mantiene las interfaces de usuario interactivas y receptivas al evitar bloqueos en el hilo principal.
+41. ¿Cuál es la premisa fundamental del patrón arquitectónico 'Functional Core, Imperative Shell'? -> Aislar la lógica de negocio en un núcleo de funciones puras, confinando I/O a una envoltura externa.
+42. ¿Cómo fluyen los datos y las decisiones entre la Envoltura Imperativa y el Núcleo Funcional? -> La envoltura recolecta datos impuros, los entrega al núcleo puro y ejecuta las decisiones devueltas.
+43. ¿Cómo se modela la evolución del estado en el patrón de Redux o Arquitectura Elm? -> A través de un reducer puro que recibe (Estado_Actual, Acción) y retorna un nuevo Estado inmutable.
+44. ¿Qué beneficio aporta el determinismo arquitectónico en la depuración de software (Time-Travel Debugging)? -> Permite reproducir cualquier fallo con exactitud reejecutando la secuencia inmutable de eventos pasados.
+45. ¿En qué consiste el patrón de Event Sourcing en el diseño funcional de sistemas? -> En persistir el historial inmutable de eventos ocurridos en lugar de sobrescribir el estado actual.
+46. ¿Qué característica define al patrón CQRS (Segregación de Responsabilidades de Consulta y Comando)? -> Separa explícitamente los modelos que mutan datos (comandos) de aquellos que consultan información (queries).
+47. ¿Por qué las dependencias en una arquitectura funcional pura se inyectan como parámetros y no mediante contenedores IoC complejos? -> Porque pasar funciones o datos explícitos mantiene el razonamiento ecuacional y la transparencia referencial.
+48. ¿Cuál es la principal meta arquitectónica al 'empujar los efectos secundarios hacia los bordes del sistema'? -> Maximizar la proporción de código puro y predecible, facilitando el mantenimiento y las pruebas.
+49. ¿Cómo se complementan el Patrón de Envoltura Imperativa y el Principio de Responsabilidad Única? -> Asignando al núcleo exclusivamente la toma de decisiones y a la envoltura la interacción con el exterior.
+50. ¿Cuál es la conclusión general sobre la arquitectura funcional en sistemas de software modernos? -> Ofrece alta escalabilidad, predictibilidad y robustez al eliminar el estado mutable compartido.

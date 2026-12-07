@@ -105,14 +105,11 @@
 
         <div class="preview-footer">
           <div class="footer-toggles">
-            <label class="toggle-chip" title="Responde solo con la opción correcta en 1-2 líneas">
+            <label class="toggle-chip" title="Responde solo con el número y la opción correcta">
               <input type="checkbox" id="fastModeToggle" checked />
               <span>⚡ Modo Rápido</span>
             </label>
-            <label class="toggle-chip" title="Usa el banco de preguntas local como prioridad">
-              <input type="checkbox" id="useBankToggle" checked />
-              <span id="bankToggleLabel">📚 Banco</span>
-            </label>
+            <div id="subjectBanksContainer" class="subject-banks"></div>
             <span class="hint-text" id="providerSummary">Gemini (gemini-3.5-flash-lite)</span>
           </div>
           <button id="btnSolveNow" class="btn btn-small btn-secondary" disabled>
@@ -203,9 +200,10 @@
         </div>
 
         <div class="form-group">
-          <label for="cfgBankContent">📚 Banco de Preguntas (Base local)</label>
+          <label for="cfgBankSelect">📚 Banco de Preguntas (Editar por materia)</label>
+          <select id="cfgBankSelect"></select>
           <textarea id="cfgBankContent" rows="5" placeholder="Pregunta -> Respuesta correcta"></textarea>
-          <small>Formato: una pregunta y su respuesta por línea. Se usa automáticamente si "📚 Banco" está activo.</small>
+          <small>Formato: una pregunta y su respuesta por línea. Puedes activar o desactivar cada materia desde la pantalla principal.</small>
         </div>
 
         <label class="checkbox-row">

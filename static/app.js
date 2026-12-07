@@ -36,8 +36,7 @@ const settleDelayInput = document.getElementById("settleDelayInput");
 const settleDelayLabel = document.getElementById("settleDelayLabel");
 const providerSummary = document.getElementById("providerSummary");
 const fastModeToggle = document.getElementById("fastModeToggle");
-const useBankToggle = document.getElementById("useBankToggle");
-const bankToggleLabel = document.getElementById("bankToggleLabel");
+const subjectBanksContainer = document.getElementById("subjectBanksContainer");
 
 const solutionBody = document.getElementById("solutionBody");
 const metaBadge = document.getElementById("metaBadge");
@@ -55,6 +54,7 @@ const cfgModel = document.getElementById("cfgModel");
 const cfgBaseUrl = document.getElementById("cfgBaseUrl");
 const cfgLanguage = document.getElementById("cfgLanguage");
 const cfgCustom = document.getElementById("cfgCustom");
+const cfgBankSelect = document.getElementById("cfgBankSelect");
 const cfgBankContent = document.getElementById("cfgBankContent");
 const cfgSaveEnv = document.getElementById("cfgSaveEnv");
 const apiKeyGroup = document.getElementById("apiKeyGroup");
@@ -82,6 +82,44 @@ let lastSolvedFrameData = null;
 let changeDetectedAt = null;
 let lastMotionAt = null;
 let pendingSolveAfterChange = false;
+
+const BANK_PREFS_KEY = "visionsolve_bank_prefs_v1";
+let banksList = [];
+
+function loadBankPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(BANK_PREFS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveBankPrefs() {
+  const prefs = {};
+  banksList.forEach((b) => {
+    prefs[b.id] = b.enabled;
+  });
+  localStorage.setItem(BANK_PREFS_KEY, JSON.stringify(prefs));
+}
+
+function renderBankButtons() {
+  subjectBanksContainer.innerHTML = "";
+  banksList.forEach((bank) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `toggle-chip bank-btn${bank.enabled ? "" : " off"}`;
+    btn.title = bank.enabled
+      ? `Clic para desactivar cuestionario de ${bank.name}`
+      : `Clic para activar cuestionario de ${bank.name}`;
+    btn.textContent = `${bank.enabled ? "✅" : "🚫"} ${bank.name} (${bank.count})`;
+    btn.addEventListener("click", () => {
+      bank.enabled = !bank.enabled;
+      saveBankPrefs();
+      renderBankButtons();
+    });
+    subjectBanksContainer.appendChild(btn);
+  });
+}
 
 let config = loadLocalConfig();
 
@@ -216,13 +254,13 @@ function captureHighResDataUrl() {
   const vh = screenVideo.videoHeight;
   if (!vw || !vh) return null;
 
-  // Scale down to max 1280px wide for faster upload & inference while keeping text crisp
-  const maxWidth = 1280;
+  // Keep crisp 1600px width & 0.85 quality so small text is read accurately without errors
+  const maxWidth = 1600;
   const scale = vw > maxWidth ? maxWidth / vw : 1;
   captureCanvas.width = Math.round(vw * scale);
   captureCanvas.height = Math.round(vh * scale);
   captureCtx.drawImage(screenVideo, 0, 0, captureCanvas.width, captureCanvas.height);
-  return captureCanvas.toDataURL("image/jpeg", 0.75);
+  return captureCanvas.toDataURL("image/jpeg", 0.85);
 }
 
 async function solveCurrentFrame(reason = "auto") {
@@ -249,7 +287,7 @@ async function solveCurrentFrame(reason = "auto") {
         language: config.language || "Español",
         custom_instructions: config.customInstructions || "",
         fast_mode: fastModeToggle.checked,
-        use_bank: useBankToggle.checked,
+        active_banks: banksList.filter((b) => b.enabled).map((b) => b.id),
       }),
     });
 
@@ -518,6 +556,22 @@ function syncModalProviderFields() {
   }
 }
 
+async function refreshBanksFromServer() {
+  try {
+    const r = await fetch("/api/banks");
+    if (!r.ok) return;
+    const data = await r.json();
+    const prefs = loadBankPrefs();
+    banksList = (data.banks || []).map((b) => ({
+      ...b,
+      enabled: prefs[b.id] !== undefined ? Boolean(prefs[b.id]) : true,
+    }));
+    renderBankButtons();
+  } catch {
+    // Ignore
+  }
+}
+
 btnConfig.addEventListener("click", async () => {
   cfgProvider.value = config.provider;
   cfgApiKey.value = config.apiKey;
@@ -527,15 +581,23 @@ btnConfig.addEventListener("click", async () => {
   cfgCustom.value = config.customInstructions;
   syncModalProviderFields();
   configModal.hidden = false;
-  try {
-    const r = await fetch("/api/bank");
-    if (r.ok) {
-      const b = await r.json();
-      cfgBankContent.value = b.content || "";
-    }
-  } catch {
-    // Ignore
+  await refreshBanksFromServer();
+  cfgBankSelect.innerHTML = "";
+  banksList.forEach((b) => {
+    const opt = document.createElement("option");
+    opt.value = b.id;
+    opt.textContent = `${b.name} (${b.count})`;
+    cfgBankSelect.appendChild(opt);
+  });
+  if (banksList.length > 0) {
+    cfgBankSelect.value = banksList[0].id;
+    cfgBankContent.value = banksList[0].content || "";
   }
+});
+
+cfgBankSelect.addEventListener("change", () => {
+  const found = banksList.find((b) => b.id === cfgBankSelect.value);
+  cfgBankContent.value = found ? found.content || "" : "";
 });
 
 cfgProvider.addEventListener("change", () => {
@@ -580,18 +642,20 @@ btnSaveConfig.addEventListener("click", async () => {
       // Ignore network error on optional .env save
     }
   }
-  try {
-    const bankResp = await fetch("/api/bank", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: cfgBankContent.value }),
-    });
-    if (bankResp.ok) {
-      const b = await bankResp.json();
-      bankToggleLabel.textContent = b.count > 0 ? `📚 Banco (${b.count})` : "📚 Banco";
+  const selectedBankId = cfgBankSelect.value;
+  if (selectedBankId) {
+    try {
+      const bankResp = await fetch(`/api/banks/${selectedBankId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: cfgBankContent.value }),
+      });
+      if (bankResp.ok) {
+        await refreshBanksFromServer();
+      }
+    } catch {
+      // Ignore
     }
-  } catch {
-    // Ignore
   }
   closeModal();
 });
@@ -602,13 +666,7 @@ async function init() {
   try {
     const resp = await fetch("/api/health");
     const health = await resp.json();
-    if (health.has_bank) {
-      const bResp = await fetch("/api/bank");
-      if (bResp.ok) {
-        const b = await bResp.json();
-        bankToggleLabel.textContent = b.count > 0 ? `📚 Banco (${b.count})` : "📚 Banco";
-      }
-    }
+    await refreshBanksFromServer();
     if (health.has_env_key && !config.apiKey) {
       config.provider = health.env_provider || config.provider;
       config.model = health.env_model || config.model;

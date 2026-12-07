@@ -13,7 +13,12 @@ from pydantic import BaseModel, Field
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 ENV_PATH = BASE_DIR / ".env"
-BANK_PATH = BASE_DIR / "knowledge" / "banco_preguntas.txt"
+KNOWLEDGE_DIR = BASE_DIR / "knowledge"
+
+SUBJECT_BANKS = {
+    "hci": {"name": "Hombre Máquina (HCI)", "file": "hci.txt"},
+    "funcional": {"name": "Prog. Funcional", "file": "funcional.txt"},
+}
 
 load_dotenv(ENV_PATH)
 
@@ -35,8 +40,9 @@ SYSTEM_PROMPT_TEMPLATE = """Eres VisionSolve AI, un asistente experto que observ
 
 Analiza cuidadosamente la captura de pantalla y sigue estas reglas:
 1. Idioma de respuesta: {language}.
-2. Si hay una o varias preguntas (opción múltiple, verdadero/falso, completar, ensayo, formulario, encuesta, examen, trivia), responde cada una de forma directa:
-   - Pon primero la **respuesta exacta** (letra/opción y texto, o respuesta directa) en negrita.
+2. Si hay una o varias preguntas (opción múltiple, verdadero/falso, completar, ensayo, formulario, encuesta, examen, trivia), responde cada una con máxima precisión:
+   - Indica SIEMPRE el **número de la pregunta** tal como aparece en pantalla (por ejemplo: **Pregunta 1:**, **Pregunta 2:**, etc.; si no tiene número visible, usa el número del banco si coincide).
+   - Pon primero la **respuesta exacta** (letra/opción visible en pantalla y el texto exacto) en negrita. Verifica cuidadosamente la letra que corresponde en pantalla aunque el orden haya cambiado respecto al banco.
    - Luego agrega una explicación breve y clara del porqué.
 3. Si hay problemas matemáticos, físicos, químicos o lógicos:
    - Resuélvelos paso a paso usando LaTeX (`$...$` o `$$...$$`) y destaca el **Resultado Final**.
@@ -58,7 +64,7 @@ class SolveRequest(BaseModel):
     language: str = "Español"
     custom_instructions: str = ""
     fast_mode: bool = False
-    use_bank: bool = True
+    active_banks: list[str] = Field(default_factory=lambda: ["hci", "funcional"])
 
 
 class BankRequest(BaseModel):
@@ -81,26 +87,49 @@ def _parse_base64_image(image_data: str) -> tuple[str, str]:
     return "image/jpeg", image_data.strip()
 
 
-def _load_bank_text() -> str:
-    if BANK_PATH.exists():
-        return BANK_PATH.read_text(encoding="utf-8").strip()
+def _load_bank_text(bank_id: str) -> str:
+    meta = SUBJECT_BANKS.get(bank_id)
+    if not meta:
+        return ""
+    path = KNOWLEDGE_DIR / meta["file"]
+    if path.exists():
+        return path.read_text(encoding="utf-8").strip()
     return ""
 
 
-def _build_system_prompt(language: str, custom_instructions: str, fast_mode: bool, use_bank: bool) -> str:
+def _count_bank_questions(text: str) -> int:
+    return len([ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")])
+
+
+def _build_system_prompt(
+    language: str,
+    custom_instructions: str,
+    fast_mode: bool,
+    active_banks: list[str],
+) -> str:
     extra_parts = []
     if fast_mode:
         extra_parts.append(
-            "MODO ULTRA-RÁPIDO ACTIVO: Responde ÚNICAMENTE con la opción correcta (letra si es visible y el texto exacto) "
-            "en negrita, en máximo 1 o 2 líneas por pregunta. NO agregues explicaciones ni introducciones."
+            "MODO ULTRA-RÁPIDO ACTIVO: Para cada pregunta visible en pantalla, responde ÚNICAMENTE en el formato:\n"
+            "**Pregunta X:** **[Letra visible]) [Texto exacto de la respuesta]**\n"
+            "En máximo 1 o 2 líneas por pregunta. NO agregues explicaciones ni texto extra. "
+            "Asegúrate de leer bien la letra (A/B/C/D) que aparece en pantalla para esa respuesta."
         )
-    if use_bank:
-        bank_text = _load_bank_text()
-        if bank_text:
-            extra_parts.append(
-                "BANCO DE PREGUNTAS DE REFERENCIA (prioridad absoluta si la pregunta coincide, "
-                "incluso si el orden de las letras A/B/C/D cambió en pantalla):\n" + bank_text
-            )
+
+    bank_sections = []
+    for bank_id in active_banks:
+        meta = SUBJECT_BANKS.get(bank_id)
+        text = _load_bank_text(bank_id)
+        if meta and text:
+            bank_sections.append(f"### {meta['name']}\n{text}")
+
+    if bank_sections:
+        extra_parts.append(
+            "BANCOS DE PREGUNTAS ACTIVOS (prioridad absoluta si la pregunta visible coincide; "
+            "si el orden de las opciones A/B/C/D en pantalla es distinto al del banco, elige la letra de la pantalla "
+            "cuyo texto coincida con la respuesta correcta del banco):\n\n" + "\n\n".join(bank_sections)
+        )
+
     if custom_instructions.strip():
         extra_parts.append(f"Instrucciones adicionales del usuario:\n{custom_instructions.strip()}")
     custom_block = ("\n\n" + "\n\n".join(extra_parts)) if extra_parts else ""
@@ -121,7 +150,7 @@ async def _call_gemini(
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     gen_config: dict = {"temperature": 0.1 if fast_mode else 0.2}
     if fast_mode:
-        gen_config["maxOutputTokens"] = 250
+        gen_config["maxOutputTokens"] = 400
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [
@@ -176,7 +205,7 @@ async def _call_openai_compatible(
         ],
     }
     if fast_mode:
-        payload["max_tokens"] = 250
+        payload["max_tokens"] = 400
     resp = await client.post(endpoint, headers=headers, json=payload)
     if resp.status_code != 200:
         _raise_provider_error("OpenAI/Compatible", resp)
@@ -252,23 +281,34 @@ async def health():
         "env_provider": env_provider,
         "env_model": env_model or DEFAULT_MODELS.get(env_provider, ""),
         "env_base_url": env_base_url,
-        "has_bank": bool(_load_bank_text()),
+        "has_bank": any(_load_bank_text(bid) for bid in SUBJECT_BANKS),
     }
 
 
-@app.get("/api/bank")
-async def get_bank():
-    text = _load_bank_text()
-    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    return {"content": text, "count": len(lines)}
+@app.get("/api/banks")
+async def get_banks():
+    banks = []
+    for bank_id, meta in SUBJECT_BANKS.items():
+        text = _load_bank_text(bank_id)
+        banks.append({
+            "id": bank_id,
+            "name": meta["name"],
+            "count": _count_bank_questions(text),
+            "content": text,
+        })
+    return {"banks": banks}
 
 
-@app.post("/api/bank")
-async def save_bank(req: BankRequest):
-    BANK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    BANK_PATH.write_text(req.content.strip() + "\n" if req.content.strip() else "", encoding="utf-8")
-    lines = [ln for ln in req.content.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    return {"saved": True, "count": len(lines)}
+@app.post("/api/banks/{bank_id}")
+async def save_bank(bank_id: str, req: BankRequest):
+    meta = SUBJECT_BANKS.get(bank_id)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Materia no encontrada.")
+    path = KNOWLEDGE_DIR / meta["file"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cleaned = req.content.strip() + "\n" if req.content.strip() else ""
+    path.write_text(cleaned, encoding="utf-8")
+    return {"saved": True, "id": bank_id, "count": _count_bank_questions(cleaned)}
 
 
 @app.post("/api/save-config")
@@ -304,7 +344,7 @@ async def solve(req: SolveRequest):
     if not b64_image:
         raise HTTPException(status_code=400, detail="La imagen enviada está vacía.")
 
-    system_prompt = _build_system_prompt(req.language, req.custom_instructions, req.fast_mode, req.use_bank)
+    system_prompt = _build_system_prompt(req.language, req.custom_instructions, req.fast_mode, req.active_banks)
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         if provider == "gemini":
