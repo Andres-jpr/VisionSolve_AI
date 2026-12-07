@@ -32,6 +32,9 @@
           <span id="btnShareIcon">🖥️</span>
           <span id="btnShareText">Compartir Pantalla</span>
         </button>
+        <button id="btnListenAudio" class="btn btn-secondary" title="Escuchar audio del sistema (al compartir) o micrófono para responder preguntas habladas">
+          🎧 Escuchar Audio: OFF
+        </button>
         <button id="btnPause" class="btn btn-secondary" disabled title="Pausar o reanudar la detección automática">
           ⏸️ Pausar
         </button>
@@ -70,7 +73,7 @@
         <!-- Live Telemetry & Sliders -->
         <div class="telemetry-bar">
           <div class="telemetry-item">
-            <span class="telemetry-label">Cambio en pantalla</span>
+            <span class="telemetry-label">Cambio</span>
             <div class="progress-track">
               <div class="progress-fill" id="diffBar" style="width: 0%"></div>
             </div>
@@ -83,23 +86,30 @@
             </div>
             <span class="telemetry-value" id="settleValue">—</span>
           </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Audio</span>
+            <div class="progress-track">
+              <div class="progress-fill audio" id="audioBar" style="width: 0%"></div>
+            </div>
+            <span class="telemetry-value" id="audioValue">OFF</span>
+          </div>
         </div>
 
         <div class="controls-grid">
           <label class="control-item">
             <div class="control-label">
               <span>Sensibilidad de cambio</span>
-              <strong id="sensitivityLabel">2.5%</strong>
+              <strong id="sensitivityLabel">2.0%</strong>
             </div>
-            <input type="range" id="sensitivityInput" min="0.5" max="10" step="0.5" value="2.5" />
+            <input type="range" id="sensitivityInput" min="0.5" max="10" step="0.5" value="2.0" />
           </label>
 
           <label class="control-item">
             <div class="control-label">
               <span>Espera tras cambio</span>
-              <strong id="settleDelayLabel">0.6s</strong>
+              <strong id="settleDelayLabel">0.4s</strong>
             </div>
-            <input type="range" id="settleDelayInput" min="200" max="3000" step="200" value="600" />
+            <input type="range" id="settleDelayInput" min="150" max="3000" step="100" value="400" />
           </label>
         </div>
 

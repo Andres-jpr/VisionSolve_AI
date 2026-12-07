@@ -12,6 +12,7 @@ const STORAGE_KEY = "visionsolve_config_v1";
 const btnShare = document.getElementById("btnShare");
 const btnShareIcon = document.getElementById("btnShareIcon");
 const btnShareText = document.getElementById("btnShareText");
+const btnListenAudio = document.getElementById("btnListenAudio");
 const btnPause = document.getElementById("btnPause");
 const btnConfig = document.getElementById("btnConfig");
 const btnSolveNow = document.getElementById("btnSolveNow");
@@ -29,6 +30,8 @@ const diffBar = document.getElementById("diffBar");
 const diffValue = document.getElementById("diffValue");
 const settleBar = document.getElementById("settleBar");
 const settleValue = document.getElementById("settleValue");
+const audioBar = document.getElementById("audioBar");
+const audioValue = document.getElementById("audioValue");
 
 const sensitivityInput = document.getElementById("sensitivityInput");
 const sensitivityLabel = document.getElementById("sensitivityLabel");
@@ -274,8 +277,11 @@ async function solveCurrentFrame(reason = "auto") {
   scanOverlay.hidden = false;
   setStatus("solving", reason === "initial" ? "Analizando pantalla inicial..." : "Cambio detectado — resolviendo...");
 
+  const previousHtml = solutionBody.innerHTML;
+  let streamedText = "";
+
   try {
-    const resp = await fetch("/api/solve", {
+    const resp = await fetch("/api/solve-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -291,9 +297,46 @@ async function solveCurrentFrame(reason = "auto") {
       }),
     });
 
-    const data = await resp.json();
     if (!resp.ok) {
-      throw new Error(data.detail || `Error HTTP ${resp.status}`);
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData.detail || `Error HTTP ${resp.status}`);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalMeta = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        let evt;
+        try {
+          evt = JSON.parse(raw);
+        } catch {
+          continue;
+        }
+        if (evt.error) {
+          throw new Error(evt.error);
+        }
+        if (evt.chunk) {
+          streamedText += evt.chunk;
+          if (!streamedText.includes("[SIN_PREGUNTA]")) {
+            renderMarkdownWithMath(streamedText);
+          }
+        }
+        if (evt.done) {
+          finalMeta = evt;
+        }
+      }
     }
 
     // Save snapshot of solved frame to avoid duplicate triggers
@@ -302,15 +345,19 @@ async function solveCurrentFrame(reason = "auto") {
       diffCtx.getImageData(0, 0, diffCanvas.width, diffCanvas.height).data
     );
 
-    if (data.no_question) {
+    const noQuestion = finalMeta ? finalMeta.no_question : streamedText.includes("[SIN_PREGUNTA]");
+    if (noQuestion || !streamedText.trim()) {
+      solutionBody.innerHTML = previousHtml;
       setStatus("watching", "Observando pantalla (sin preguntas nuevas)");
     } else {
-      lastRawAnswer = data.answer;
-      renderMarkdownWithMath(data.answer);
-      metaBadge.textContent = `${data.model} · ${(data.elapsed_ms / 1000).toFixed(1)}s`;
+      lastRawAnswer = streamedText.trim();
+      renderMarkdownWithMath(lastRawAnswer);
+      const modelUsed = (finalMeta && finalMeta.model) || config.model || DEFAULT_MODELS[config.provider];
+      const elapsedMs = (finalMeta && finalMeta.elapsed_ms) || 0;
+      metaBadge.textContent = `${modelUsed} · ${(elapsedMs / 1000).toFixed(2)}s`;
       metaBadge.hidden = false;
       btnCopy.hidden = false;
-      addToHistory(data.answer, data.model, data.elapsed_ms);
+      addToHistory(lastRawAnswer, modelUsed, elapsedMs);
       setStatus("watching", "Resuelto — observando nuevos cambios");
     }
   } catch (err) {
@@ -426,7 +473,7 @@ function startWatcherLoop() {
         }
       }
     }
-  }, 350);
+  }, 200);
 }
 
 function stopWatcherLoop() {
@@ -440,7 +487,7 @@ async function startScreenShare() {
   try {
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { cursor: "always" },
-      audio: false,
+      audio: true,
     });
 
     mediaStream = stream;
@@ -464,6 +511,12 @@ async function startScreenShare() {
     const [videoTrack] = stream.getVideoTracks();
     videoTrack.addEventListener("ended", stopScreenShare);
 
+    // If user shared system/tab audio and audio listener isn't already running, start listening automatically!
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks.length > 0 && !isAudioListening) {
+      startAudioListening(new MediaStream([audioTracks[0]]), false);
+    }
+
     screenVideo.onloadedmetadata = () => {
       startWatcherLoop();
     };
@@ -474,8 +527,213 @@ async function startScreenShare() {
   }
 }
 
+// --- Live Computer / Mic Audio Question Listener ---
+let isAudioListening = false;
+let audioOnlyStream = null;
+let ownMicStream = false;
+let audioContext = null;
+let audioAnalyser = null;
+let audioMonitorTimer = null;
+let mediaRecorder = null;
+let audioChunks = [];
+let speechDetected = false;
+let speechStartedAt = 0;
+let lastSpeechAt = 0;
+let chunkStartedAt = 0;
+let isSolvingAudio = false;
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function sendAudioChunkToSolve(blob) {
+  if (isSolvingAudio || blob.size < 1500) return;
+  isSolvingAudio = true;
+  setStatus("solving", "🎧 Escuchando pregunta en audio...");
+  try {
+    const b64 = await blobToBase64(blob);
+    const resp = await fetch("/api/solve-audio", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        audio_data: b64,
+        provider: config.provider,
+        model: config.model || DEFAULT_MODELS[config.provider],
+        api_key: config.apiKey || null,
+        language: config.language || "Español",
+        custom_instructions: config.customInstructions || "",
+        fast_mode: fastModeToggle.checked,
+        active_banks: banksList.filter((b) => b.enabled).map((b) => b.id),
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.detail || `Error HTTP ${resp.status}`);
+    }
+    if (!data.no_question && data.answer) {
+      lastRawAnswer = data.answer;
+      renderMarkdownWithMath(data.answer);
+      metaBadge.textContent = `🎧 Audio · ${data.model} · ${(data.elapsed_ms / 1000).toFixed(2)}s`;
+      metaBadge.hidden = false;
+      btnCopy.hidden = false;
+      addToHistory(data.answer, `Audio · ${data.model}`, data.elapsed_ms);
+      setStatus("watching", "🎧 Pregunta de audio resuelta");
+    } else {
+      setStatus(mediaStream ? "watching" : "idle", mediaStream ? "Observando pantalla y audio..." : "🎧 Escuchando audio...");
+    }
+  } catch (err) {
+    setStatus("error", `Audio: ${err.message}`);
+  } finally {
+    isSolvingAudio = false;
+  }
+}
+
+function startNewAudioSegment() {
+  if (!isAudioListening || !audioOnlyStream) return;
+  audioChunks = [];
+  speechDetected = false;
+  speechStartedAt = 0;
+  lastSpeechAt = 0;
+  chunkStartedAt = performance.now();
+
+  const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+    ? "audio/webm;codecs=opus"
+    : MediaRecorder.isTypeSupported("audio/webm")
+      ? "audio/webm"
+      : "";
+
+  mediaRecorder = mimeType
+    ? new MediaRecorder(audioOnlyStream, { mimeType })
+    : new MediaRecorder(audioOnlyStream);
+
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) audioChunks.push(e.data);
+  };
+
+  mediaRecorder.onstop = () => {
+    const hadSpeech = speechDetected;
+    const chunks = audioChunks.slice();
+    const recMime = mediaRecorder ? mediaRecorder.mimeType || "audio/webm" : "audio/webm";
+    if (isAudioListening) {
+      startNewAudioSegment();
+    }
+    if (hadSpeech && chunks.length > 0) {
+      const blob = new Blob(chunks, { type: recMime });
+      sendAudioChunkToSolve(blob);
+    }
+  };
+
+  mediaRecorder.start(250);
+}
+
+function startAudioListening(stream, isMic) {
+  stopAudioListening();
+  audioOnlyStream = stream;
+  ownMicStream = isMic;
+  isAudioListening = true;
+
+  btnListenAudio.classList.add("btn-listening");
+  btnListenAudio.textContent = isMic ? "🎤 Escuchando Mic: ON" : "🎧 Audio PC: ON";
+  audioValue.textContent = "0%";
+
+  audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  const source = audioContext.createMediaStreamSource(stream);
+  audioAnalyser = audioContext.createAnalyser();
+  audioAnalyser.fftSize = 512;
+  source.connect(audioAnalyser);
+
+  const dataArr = new Uint8Array(audioAnalyser.frequencyBinCount);
+  startNewAudioSegment();
+
+  audioMonitorTimer = setInterval(() => {
+    if (!isAudioListening || !audioAnalyser) return;
+    audioAnalyser.getByteTimeDomainData(dataArr);
+    let sumSq = 0;
+    for (let i = 0; i < dataArr.length; i++) {
+      const v = (dataArr[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / dataArr.length);
+    const pct = Math.min(100, Math.round(rms * 400));
+    audioBar.style.width = `${pct}%`;
+    audioValue.textContent = speechDetected ? "🗣️" : `${pct}%`;
+
+    const now = performance.now();
+    if (rms > 0.022) {
+      if (!speechDetected) speechStartedAt = now;
+      speechDetected = true;
+      lastSpeechAt = now;
+    }
+
+    if (mediaRecorder && mediaRecorder.state === "recording") {
+      if (speechDetected) {
+        const silenceMs = now - lastSpeechAt;
+        const speechMs = now - speechStartedAt;
+        if (silenceMs >= 950 || speechMs >= 12000) {
+          mediaRecorder.stop();
+        }
+      } else if (now - chunkStartedAt >= 12000) {
+        // Recycle silent buffer every 12s so it stays lightweight
+        mediaRecorder.stop();
+      }
+    }
+  }, 100);
+}
+
+function stopAudioListening() {
+  isAudioListening = false;
+  if (audioMonitorTimer) {
+    clearInterval(audioMonitorTimer);
+    audioMonitorTimer = null;
+  }
+  if (mediaRecorder && mediaRecorder.state !== "inactive") {
+    speechDetected = false;
+    mediaRecorder.stop();
+  }
+  mediaRecorder = null;
+  if (audioContext) {
+    audioContext.close().catch(() => {});
+    audioContext = null;
+  }
+  if (ownMicStream && audioOnlyStream) {
+    audioOnlyStream.getTracks().forEach((t) => t.stop());
+  }
+  audioOnlyStream = null;
+  ownMicStream = false;
+  btnListenAudio.classList.remove("btn-listening");
+  btnListenAudio.textContent = "🎧 Escuchar Audio: OFF";
+  audioBar.style.width = "0%";
+  audioValue.textContent = "OFF";
+}
+
+btnListenAudio.addEventListener("click", async () => {
+  if (isAudioListening) {
+    stopAudioListening();
+    return;
+  }
+  // Prefer system/tab audio if screen share already has an audio track
+  if (mediaStream && mediaStream.getAudioTracks().length > 0) {
+    startAudioListening(new MediaStream([mediaStream.getAudioTracks()[0]]), false);
+    return;
+  }
+  try {
+    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    startAudioListening(micStream, true);
+  } catch {
+    setStatus("error", "No se pudo acceder al micrófono (o marca 'Compartir audio' al compartir pantalla)");
+  }
+});
+
 function stopScreenShare() {
   stopWatcherLoop();
+  if (!ownMicStream && isAudioListening) {
+    stopAudioListening();
+  }
   if (mediaStream) {
     mediaStream.getTracks().forEach((t) => t.stop());
     mediaStream = null;

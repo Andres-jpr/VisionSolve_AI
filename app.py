@@ -1,12 +1,14 @@
+import json
 import os
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -22,7 +24,17 @@ SUBJECT_BANKS = {
 
 load_dotenv(ENV_PATH)
 
-app = FastAPI(title="VisionSolve AI", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.http = httpx.AsyncClient(timeout=60.0)
+    try:
+        yield
+    finally:
+        await app.state.http.aclose()
+
+
+app = FastAPI(title="VisionSolve AI", version="1.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 DEFAULT_MODELS = {
@@ -61,6 +73,17 @@ class SolveRequest(BaseModel):
     model: Optional[str] = None
     api_key: Optional[str] = None
     base_url: Optional[str] = None
+    language: str = "Español"
+    custom_instructions: str = ""
+    fast_mode: bool = False
+    active_banks: list[str] = Field(default_factory=lambda: ["hci", "funcional"])
+
+
+class AudioSolveRequest(BaseModel):
+    audio_data: str = Field(..., description="Audio en base64 (webm/ogg/mp4)")
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    api_key: Optional[str] = None
     language: str = "Español"
     custom_instructions: str = ""
     fast_mode: bool = False
@@ -327,36 +350,205 @@ async def save_config(req: SaveConfigRequest):
     return {"saved": True}
 
 
-@app.post("/api/solve")
-async def solve(req: SolveRequest):
-    start = time.perf_counter()
-    load_dotenv(ENV_PATH, override=True)
+def _get_http_client() -> httpx.AsyncClient:
+    client = getattr(app.state, "http", None)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=60.0)
+        app.state.http = client
+    return client
 
+
+def _resolve_runtime_config(req) -> tuple[str, str, str, str]:
+    load_dotenv(ENV_PATH, override=True)
     provider = (req.provider or os.getenv("AI_PROVIDER") or "gemini").strip().lower()
     if provider not in DEFAULT_MODELS:
         raise HTTPException(status_code=400, detail=f"Proveedor '{provider}' no soportado.")
-
     api_key = (req.api_key or os.getenv("AI_API_KEY") or "").strip()
     model = (req.model or os.getenv("AI_MODEL") or DEFAULT_MODELS[provider]).strip()
-    base_url = (req.base_url or os.getenv("AI_BASE_URL") or DEFAULT_BASE_URLS.get(provider, "")).strip()
+    base_url = (getattr(req, "base_url", None) or os.getenv("AI_BASE_URL") or DEFAULT_BASE_URLS.get(provider, "")).strip()
+    return provider, api_key, model, base_url
+
+
+@app.post("/api/solve")
+async def solve(req: SolveRequest):
+    start = time.perf_counter()
+    provider, api_key, model, base_url = _resolve_runtime_config(req)
 
     mime_type, b64_image = _parse_base64_image(req.image_data)
     if not b64_image:
         raise HTTPException(status_code=400, detail="La imagen enviada está vacía.")
 
     system_prompt = _build_system_prompt(req.language, req.custom_instructions, req.fast_mode, req.active_banks)
+    client = _get_http_client()
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    if provider == "gemini":
+        answer = await _call_gemini(client, api_key, model, mime_type, b64_image, system_prompt, req.fast_mode)
+    elif provider == "openai":
+        answer = await _call_openai_compatible(
+            client, api_key, model, base_url or DEFAULT_BASE_URLS["openai"], mime_type, b64_image, system_prompt, req.fast_mode
+        )
+    else:
+        answer = await _call_ollama(
+            client, model, base_url or DEFAULT_BASE_URLS["ollama"], b64_image, system_prompt
+        )
+
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    no_question = "[SIN_PREGUNTA]" in answer
+    return {
+        "answer": "" if no_question else answer,
+        "no_question": no_question,
+        "provider": provider,
+        "model": model,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+@app.post("/api/solve-stream")
+async def solve_stream(req: SolveRequest):
+    start = time.perf_counter()
+    provider, api_key, model, base_url = _resolve_runtime_config(req)
+
+    mime_type, b64_image = _parse_base64_image(req.image_data)
+    if not b64_image:
+        raise HTTPException(status_code=400, detail="La imagen enviada está vacía.")
+
+    system_prompt = _build_system_prompt(req.language, req.custom_instructions, req.fast_mode, req.active_banks)
+    client = _get_http_client()
+
+    async def event_generator():
         if provider == "gemini":
-            answer = await _call_gemini(client, api_key, model, mime_type, b64_image, system_prompt, req.fast_mode)
-        elif provider == "openai":
-            answer = await _call_openai_compatible(
-                client, api_key, model, base_url or DEFAULT_BASE_URLS["openai"], mime_type, b64_image, system_prompt, req.fast_mode
-            )
+            if not api_key:
+                yield f"data: {json.dumps({'error': 'Falta la API Key de Gemini.'})}\n\n"
+                return
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent"
+            gen_config: dict = {"temperature": 0.1 if req.fast_mode else 0.2}
+            if req.fast_mode:
+                gen_config["maxOutputTokens"] = 400
+            payload = {
+                "system_instruction": {"parts": [{"text": system_prompt}]},
+                "contents": [
+                    {
+                        "parts": [
+                            {"text": "Analiza esta captura de pantalla y resuelve lo que se muestra."},
+                            {"inline_data": {"mime_type": mime_type, "data": b64_image}},
+                        ]
+                    }
+                ],
+                "generationConfig": gen_config,
+            }
+            full_text = ""
+            try:
+                async with client.stream("POST", url, params={"key": api_key, "alt": "sse"}, json=payload) as resp:
+                    if resp.status_code != 200:
+                        body = await resp.aread()
+                        err_text = body.decode(errors="ignore")
+                        yield f"data: {json.dumps({'error': f'Error de Gemini ({resp.status_code}): {err_text}'})}\n\n"
+                        return
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        try:
+                            chunk_json = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        candidates = chunk_json.get("candidates") or []
+                        if not candidates:
+                            continue
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        piece = "".join(p.get("text", "") for p in parts)
+                        if piece:
+                            full_text += piece
+                            yield f"data: {json.dumps({'chunk': piece})}\n\n"
+            except Exception as exc:
+                yield f"data: {json.dumps({'error': str(exc)})}\n\n"
+                return
+
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            no_q = "[SIN_PREGUNTA]" in full_text
+            yield f"data: {json.dumps({'done': True, 'no_question': no_q, 'model': model, 'elapsed_ms': elapsed_ms})}\n\n"
         else:
-            answer = await _call_ollama(
-                client, model, base_url or DEFAULT_BASE_URLS["ollama"], b64_image, system_prompt
-            )
+            try:
+                if provider == "openai":
+                    answer = await _call_openai_compatible(
+                        client, api_key, model, base_url or DEFAULT_BASE_URLS["openai"], mime_type, b64_image, system_prompt, req.fast_mode
+                    )
+                else:
+                    answer = await _call_ollama(
+                        client, model, base_url or DEFAULT_BASE_URLS["ollama"], b64_image, system_prompt
+                    )
+            except HTTPException as exc:
+                yield f"data: {json.dumps({'error': exc.detail})}\n\n"
+                return
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            no_q = "[SIN_PREGUNTA]" in answer
+            if not no_q and answer:
+                yield f"data: {json.dumps({'chunk': answer})}\n\n"
+            yield f"data: {json.dumps({'done': True, 'no_question': no_q, 'model': model, 'elapsed_ms': elapsed_ms})}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@app.post("/api/solve-audio")
+async def solve_audio(req: AudioSolveRequest):
+    start = time.perf_counter()
+    provider, api_key, model, _ = _resolve_runtime_config(req)
+    if provider != "gemini":
+        raise HTTPException(
+            status_code=400,
+            detail="El modo de escucha de audio en vivo requiere el proveedor Google Gemini.",
+        )
+    if not api_key:
+        raise HTTPException(status_code=400, detail="Falta la API Key de Gemini.")
+
+    mime_type, b64_audio = _parse_base64_image(req.audio_data)
+    if not b64_audio:
+        raise HTTPException(status_code=400, detail="El audio enviado está vacío.")
+
+    bank_sections = []
+    for bank_id in req.active_banks:
+        meta = SUBJECT_BANKS.get(bank_id)
+        text = _load_bank_text(bank_id)
+        if meta and text:
+            bank_sections.append(f"### {meta['name']}\n{text}")
+    banks_block = ("\n\nBANCOS DE PREGUNTAS ACTIVOS:\n" + "\n\n".join(bank_sections)) if bank_sections else ""
+
+    audio_prompt = (
+        f"Eres VisionSolve AI escuchando el audio de la computadora del usuario en idioma {req.language}.\n"
+        "Escucha el fragmento de audio:\n"
+        "1. Si escuchas una PREGUNTA, ejercicio, duda académica, código o consulta (de un profesor, video, llamada o banco de preguntas):\n"
+        "   - Escribe primero brevemente lo que se preguntó: 🎙️ *\"...\"*\n"
+        "   - Luego da la **respuesta exacta** de inmediato (si coincide con un banco de preguntas activo, incluye el número de pregunta del banco y la respuesta exacta).\n"
+        "2. Si el audio es solo ruido, música, silencio o charla casual sin ninguna pregunta ni problema que resolver, responde ÚNICAMENTE con:\n"
+        "[SIN_PREGUNTA]"
+        + banks_block
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "system_instruction": {"parts": [{"text": audio_prompt}]},
+        "contents": [
+            {
+                "parts": [
+                    {"text": "Escucha este audio y responde solo si hay una pregunta o problema."},
+                    {"inline_data": {"mime_type": mime_type, "data": b64_audio}},
+                ]
+            }
+        ],
+        "generationConfig": {"temperature": 0.1 if req.fast_mode else 0.2, "maxOutputTokens": 400 if req.fast_mode else 800},
+    }
+    client = _get_http_client()
+    resp = await client.post(url, params={"key": api_key}, json=payload)
+    if resp.status_code != 200:
+        _raise_provider_error("Gemini Audio", resp)
+    data = resp.json()
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise HTTPException(status_code=502, detail="Gemini no devolvió respuesta para el audio.")
+    parts = candidates[0].get("content", {}).get("parts", [])
+    answer = "".join(p.get("text", "") for p in parts).strip()
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     no_question = "[SIN_PREGUNTA]" in answer
