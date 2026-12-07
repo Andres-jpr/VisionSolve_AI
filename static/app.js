@@ -279,7 +279,7 @@ function computeFrameDiffPercent(frameA, frameB) {
     const dr = Math.abs(frameA[i] - frameB[i]);
     const dg = Math.abs(frameA[i + 1] - frameB[i + 1]);
     const db = Math.abs(frameA[i + 2] - frameB[i + 2]);
-    if (dr + dg + db > 42) {
+    if (dr + dg + db > 25) {
       diffPixels++;
     }
   }
@@ -490,21 +490,20 @@ function watcherTick() {
   const frameDiff = computeFrameDiffPercent(prevFrameData, current);
   prevFrameData = current;
 
-  diffBar.style.width = `${Math.min(100, frameDiff * 5)}%`;
-  diffValue.textContent = `${frameDiff.toFixed(1)}%`;
+  const diffFromSolved = lastSolvedFrameData
+    ? computeFrameDiffPercent(lastSolvedFrameData, current)
+    : 100;
+
+  diffBar.style.width = `${Math.min(100, Math.max(frameDiff, diffFromSolved) * 5)}%`;
+  diffValue.textContent = `${diffFromSolved.toFixed(1)}%`;
 
   const now = performance.now();
 
   if (frameDiff >= sensitivity) {
-    // If settleDelay is 0ms, solve immediately without waiting!
-    if (settleDelay === 0) {
-      const diffFromSolved = lastSolvedFrameData
-        ? computeFrameDiffPercent(lastSolvedFrameData, current)
-        : 100;
-      if (diffFromSolved >= sensitivity) {
-        solveCurrentFrame("auto");
-        return;
-      }
+    // Active motion/change detected
+    if (settleDelay === 0 && diffFromSolved >= sensitivity) {
+      solveCurrentFrame("auto");
+      return;
     }
     lastMotionAt = now;
     if (!changeDetectedAt) changeDetectedAt = now;
@@ -512,26 +511,26 @@ function watcherTick() {
     setStatus("settling", "Cambio detectado, esperando estabilidad...");
     settleBar.style.width = "10%";
     settleValue.textContent = "Mov.";
-  } else if (pendingSolveAfterChange && lastMotionAt) {
-    const settledFor = now - lastMotionAt;
+  } else if (diffFromSolved >= sensitivity) {
+    // Screen differs from last solved frame (catches slow scrolling or gradual updates)
+    if (!pendingSolveAfterChange) {
+      pendingSolveAfterChange = true;
+      lastMotionAt = now;
+      if (!changeDetectedAt) changeDetectedAt = now;
+    }
+    const settledFor = now - (lastMotionAt || now);
     const pct = settleDelay > 0 ? Math.min(100, (settledFor / settleDelay) * 100) : 100;
     settleBar.style.width = `${pct}%`;
     settleValue.textContent = `${(settledFor / 1000).toFixed(2)}s`;
 
     if (settledFor >= settleDelay) {
-      const diffFromSolved = lastSolvedFrameData
-        ? computeFrameDiffPercent(lastSolvedFrameData, current)
-        : 100;
-
-      if (diffFromSolved >= sensitivity) {
-        solveCurrentFrame("auto");
-      } else {
-        pendingSolveAfterChange = false;
-        settleBar.style.width = "0%";
-        settleValue.textContent = "—";
-        setStatus("watching", "Observando pantalla...");
-      }
+      solveCurrentFrame("auto");
     }
+  } else if (pendingSolveAfterChange) {
+    pendingSolveAfterChange = false;
+    settleBar.style.width = "0%";
+    settleValue.textContent = "—";
+    setStatus("watching", "Observando pantalla...");
   }
 }
 
