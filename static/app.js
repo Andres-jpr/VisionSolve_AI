@@ -15,6 +15,7 @@ const btnShareText = document.getElementById("btnShareText");
 const btnListenAudio = document.getElementById("btnListenAudio");
 const btnPause = document.getElementById("btnPause");
 const btnConfig = document.getElementById("btnConfig");
+const btnShutdown = document.getElementById("btnShutdown");
 const btnSolveNow = document.getElementById("btnSolveNow");
 const btnCopy = document.getElementById("btnCopy");
 const btnClearHistory = document.getElementById("btnClearHistory");
@@ -814,7 +815,7 @@ async function startSystemLoopback() {
       } catch {
         // Ignore transient poll errors
       }
-    }, 350);
+    }, 450);
   } catch (err) {
     setStatus("error", `No se pudo iniciar audio PC: ${err.message}`);
   }
@@ -970,6 +971,32 @@ btnCopy.addEventListener("click", async () => {
 btnClearHistory.addEventListener("click", () => {
   historyItems = [];
   renderHistory();
+});
+
+btnShutdown.addEventListener("click", async () => {
+  btnShutdown.disabled = true;
+  btnShutdown.textContent = "Apagando...";
+  stopScreenShare();
+  if (isAudioListening) stopAudioListening();
+  if (isSystemLoopbackActive) {
+    isSystemLoopbackActive = false;
+    if (systemAudioPollTimer) {
+      clearInterval(systemAudioPollTimer);
+      systemAudioPollTimer = null;
+    }
+  }
+  try {
+    await fetch("/api/shutdown", { method: "POST" });
+  } catch {
+    // Expected if connection closes during shutdown
+  }
+  setStatus("error", "⏻ Servicio completamente detenido");
+  btnShare.disabled = true;
+  btnListenAudio.disabled = true;
+  btnPause.disabled = true;
+  btnSolveNow.disabled = true;
+  solutionBody.innerHTML =
+    `<div class="empty-solution"><div class="empty-icon">⏻</div><p><strong>Todo el servicio ha sido detenido.</strong><br>Se liberó toda la memoria y CPU. Ya puedes cerrar esta pestaña (o volver a abrir <code>iniciar.bat</code> cuando quieras usarlo).</p></div>`;
 });
 
 sensitivityInput.addEventListener("input", () => {

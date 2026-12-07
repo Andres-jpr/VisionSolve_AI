@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -632,10 +633,11 @@ async def _solve_audio_raw(
 
     audio_prompt = (
         f"Eres VisionSolve AI escuchando el audio de la computadora / reunión del usuario en idioma {language}.\n"
-        "Escucha el fragmento de audio:\n"
-        "1. Si escuchas una PREGUNTA, ejercicio, duda técnica o consulta dirigida al usuario o en una reunión/clase/video:\n"
-        "   - Escribe primero brevemente lo que se preguntó: 🎙️ *\"...\"*\n"
+        "ATENCIÓN: En el audio puede haber varias personas hablando al mismo tiempo o ruido de fondo.\n"
+        "1. Separa mentalmente las voces y concéntrate en detectar si alguien hace una PREGUNTA, ejercicio, duda académica, técnica o consulta (en una reunión, clase, llamada o video):\n"
+        "   - Escribe primero brevemente la pregunta detectada: 🎙️ *\"...\"*\n"
         "   - Luego da la **respuesta exacta y directa** de inmediato (si coincide con un banco o PDF activo, incluye el número de pregunta si aplica y la respuesta exacta).\n"
+        "   - Si escuchas más de una pregunta en el mismo fragmento, responde cada una por separado.\n"
         "2. Si el audio es solo ruido, música, silencio o conversación casual sin ninguna pregunta ni problema que resolver, responde ÚNICAMENTE con:\n"
         "[SIN_PREGUNTA]"
         + banks_block
@@ -784,3 +786,11 @@ async def get_system_audio_status(since: int = 0):
         "error": system_listener.last_error,
         "events": events,
     }
+
+
+@app.post("/api/shutdown")
+async def shutdown_server():
+    """Stop all listeners and terminate the entire server process to free resources."""
+    system_listener.stop()
+    threading.Timer(0.25, os._exit, args=[0]).start()
+    return {"shutting_down": True}
