@@ -38,7 +38,10 @@ system_listener = SystemAudioListener()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.http = httpx.AsyncClient(timeout=60.0)
+    app.state.http = httpx.AsyncClient(
+        timeout=httpx.Timeout(35.0, connect=10.0),
+        limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=30.0),
+    )
     app.state.audio_events = []
     app.state.audio_event_seq = 0
     app.state.audio_cfg = {}
@@ -456,8 +459,26 @@ async def save_config(req: SaveConfigRequest):
 def _get_http_client() -> httpx.AsyncClient:
     client = getattr(app.state, "http", None)
     if client is None or client.is_closed:
-        client = httpx.AsyncClient(timeout=60.0)
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(35.0, connect=10.0),
+            limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=30.0),
+        )
         app.state.http = client
+    return client
+
+
+async def _reset_http_client() -> httpx.AsyncClient:
+    old = getattr(app.state, "http", None)
+    if old is not None and not old.is_closed:
+        try:
+            await old.aclose()
+        except Exception:
+            pass
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(35.0, connect=10.0),
+        limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=30.0),
+    )
+    app.state.http = client
     return client
 
 
@@ -540,33 +561,56 @@ async def solve_stream(req: SolveRequest):
                 "generationConfig": gen_config,
             }
             full_text = ""
-            try:
-                async with client.stream("POST", url, params={"key": api_key, "alt": "sse"}, json=payload) as resp:
-                    if resp.status_code != 200:
-                        body = await resp.aread()
-                        err_text = body.decode(errors="ignore")
-                        yield f"data: {json.dumps({'error': f'Error de Gemini ({resp.status_code}): {err_text}'})}\n\n"
-                        return
-                    async for line in resp.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        raw = line[5:].strip()
-                        if not raw or raw == "[DONE]":
-                            continue
-                        try:
-                            chunk_json = json.loads(raw)
-                        except json.JSONDecodeError:
-                            continue
-                        candidates = chunk_json.get("candidates") or []
-                        if not candidates:
-                            continue
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        piece = "".join(p.get("text", "") for p in parts)
-                        if piece:
-                            full_text += piece
-                            yield f"data: {json.dumps({'chunk': piece})}\n\n"
-            except Exception as exc:
-                yield f"data: {json.dumps({'error': str(exc)})}\n\n"
+            last_err = None
+            for attempt in range(2):
+                active_client = _get_http_client() if attempt == 0 else await _reset_http_client()
+                try:
+                    async with active_client.stream("POST", url, params={"key": api_key, "alt": "sse"}, json=payload) as resp:
+                        if resp.status_code != 200:
+                            body = await resp.aread()
+                            err_raw = body.decode(errors="ignore")
+                            try:
+                                err_msg = json.loads(err_raw).get("error", {}).get("message") or err_raw
+                            except Exception:
+                                err_msg = err_raw
+                            if resp.status_code in (429, 500, 502, 503) and attempt == 0:
+                                await asyncio.sleep(1.2)
+                                continue
+                            yield f"data: {json.dumps({'error': f'Error de Gemini ({resp.status_code}): {err_msg}'})}\n\n"
+                            return
+                        async for line in resp.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+                            raw = line[5:].strip()
+                            if not raw or raw == "[DONE]":
+                                continue
+                            try:
+                                chunk_json = json.loads(raw)
+                            except json.JSONDecodeError:
+                                continue
+                            candidates = chunk_json.get("candidates") or []
+                            if not candidates:
+                                continue
+                            parts = candidates[0].get("content", {}).get("parts", [])
+                            piece = "".join(p.get("text", "") for p in parts)
+                            if piece:
+                                full_text += piece
+                                yield f"data: {json.dumps({'chunk': piece})}\n\n"
+                    last_err = None
+                    break
+                except (httpx.RemoteProtocolError, httpx.ConnectError, httpx.ReadTimeout) as exc:
+                    last_err = exc
+                    if attempt == 0 and not full_text:
+                        await asyncio.sleep(0.5)
+                        continue
+                    yield f"data: {json.dumps({'error': f'Error de conexión con Gemini: {exc}'})}\n\n"
+                    return
+                except Exception as exc:
+                    yield f"data: {json.dumps({'error': str(exc)})}\n\n"
+                    return
+
+            if last_err is not None:
+                yield f"data: {json.dumps({'error': f'Error de conexión: {last_err}'})}\n\n"
                 return
 
             elapsed_ms = int((time.perf_counter() - start) * 1000)

@@ -226,43 +226,47 @@ if (window.marked) {
 }
 
 function renderMarkdownWithMath(rawText) {
-  if (!window.marked) {
-    const pre = document.createElement("pre");
-    pre.textContent = rawText;
-    solutionBody.innerHTML = "";
-    solutionBody.appendChild(pre);
-    return;
-  }
+  try {
+    if (!window.marked) {
+      const pre = document.createElement("pre");
+      pre.textContent = rawText;
+      solutionBody.innerHTML = "";
+      solutionBody.appendChild(pre);
+      return;
+    }
 
-  // Protect LaTeX blocks from Marked's underscore/asterisk parsing
-  const mathBlocks = [];
-  const protect = (match) => {
-    const idx = mathBlocks.length;
-    mathBlocks.push(match);
-    return `@@MATH_BLOCK_${idx}@@`;
-  };
+    // Protect LaTeX blocks from Marked's underscore/asterisk parsing
+    const mathBlocks = [];
+    const protect = (match) => {
+      const idx = mathBlocks.length;
+      mathBlocks.push(match);
+      return `@@MATH_BLOCK_${idx}@@`;
+    };
 
-  let protectedText = rawText
-    .replace(/\$\$[\s\S]+?\$\$/g, protect)
-    .replace(/\\\[[\s\S]+?\\\]/g, protect)
-    .replace(/\\\([\s\S]+?\\\)/g, protect)
-    .replace(/(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g, protect);
+    let protectedText = rawText
+      .replace(/\$\$[\s\S]+?\$\$/g, protect)
+      .replace(/\\\[[\s\S]+?\\\]/g, protect)
+      .replace(/\\\([\s\S]+?\\\)/g, protect)
+      .replace(/(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g, protect);
 
-  let html = window.marked.parse(protectedText);
-  html = html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
+    let html = window.marked.parse(protectedText);
+    html = html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
 
-  solutionBody.innerHTML = html;
+    solutionBody.innerHTML = html;
 
-  if (window.renderMathInElement) {
-    window.renderMathInElement(solutionBody, {
-      delimiters: [
-        { left: "$$", right: "$$", display: true },
-        { left: "$", right: "$", display: false },
-        { left: "\\[", right: "\\]", display: true },
-        { left: "\\(", right: "\\)", display: false },
-      ],
-      throwOnError: false,
-    });
+    if (window.renderMathInElement) {
+      window.renderMathInElement(solutionBody, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "$", right: "$", display: false },
+          { left: "\\[", right: "\\]", display: true },
+          { left: "\\(", right: "\\)", display: false },
+        ],
+        throwOnError: false,
+      });
+    }
+  } catch {
+    solutionBody.textContent = rawText;
   }
 }
 
@@ -296,24 +300,34 @@ function captureHighResDataUrl() {
   return captureCanvas.toDataURL("image/jpeg", 0.85);
 }
 
+let retrySolveTimer = null;
+
 async function solveCurrentFrame(reason = "auto") {
   if (!mediaStream || isSolving) return;
   if (screenVideo.videoWidth === 0) return;
+
+  if (retrySolveTimer) {
+    clearTimeout(retrySolveTimer);
+    retrySolveTimer = null;
+  }
 
   const imageDataUrl = captureHighResDataUrl();
   if (!imageDataUrl) return;
 
   isSolving = true;
   scanOverlay.hidden = false;
-  setStatus("solving", reason === "initial" ? "Analizando pantalla inicial..." : "Cambio detectado — resolviendo...");
+  setStatus("solving", reason === "initial" ? "Analizando pantalla inicial..." : "Resolviendo al instante...");
 
   const previousHtml = solutionBody.innerHTML;
   let streamedText = "";
+  const controller = new AbortController();
+  const abortTimer = setTimeout(() => controller.abort(), 35000);
 
   try {
     const resp = await fetch("/api/solve-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         image_data: imageDataUrl,
         provider: config.provider,
@@ -391,10 +405,20 @@ async function solveCurrentFrame(reason = "auto") {
       setStatus("watching", "Resuelto — observando nuevos cambios");
     }
   } catch (err) {
-    setStatus("error", "Error al analizar");
-    solutionBody.innerHTML = `<div class="error-box"><strong>Error:</strong> ${escapeHtml(err.message)}</div>`;
+    const msg = err.name === "AbortError" ? "Tiempo de espera agotado; reintentando..." : err.message;
+    setStatus("error", `Error: ${msg}`);
+    solutionBody.innerHTML = `<div class="error-box"><strong>Error:</strong> ${escapeHtml(msg)}</div>`;
     metaBadge.hidden = true;
+    // Auto-retry once after 3.5s on transient errors if still sharing and not paused
+    if (mediaStream && !isPaused && !/API Key/i.test(msg)) {
+      retrySolveTimer = setTimeout(() => {
+        if (mediaStream && !isPaused && !isSolving) {
+          solveCurrentFrame("retry");
+        }
+      }, 3500);
+    }
   } finally {
+    clearTimeout(abortTimer);
     isSolving = false;
     scanOverlay.hidden = true;
     pendingSolveAfterChange = false;
@@ -440,76 +464,110 @@ function renderHistory() {
   });
 }
 
+let watchWorker = null;
+
+function watcherTick() {
+  if (!mediaStream || isPaused || isSolving) return;
+  if (screenVideo.paused && screenVideo.srcObject) {
+    screenVideo.play().catch(() => {});
+  }
+  if (screenVideo.videoWidth === 0) return;
+
+  diffCtx.drawImage(screenVideo, 0, 0, diffCanvas.width, diffCanvas.height);
+  const current = new Uint8ClampedArray(
+    diffCtx.getImageData(0, 0, diffCanvas.width, diffCanvas.height).data
+  );
+
+  if (!prevFrameData) {
+    prevFrameData = current;
+    solveCurrentFrame("initial");
+    return;
+  }
+
+  const sensitivity = parseFloat(sensitivityInput.value);
+  const settleDelay = parseInt(settleDelayInput.value, 10);
+
+  const frameDiff = computeFrameDiffPercent(prevFrameData, current);
+  prevFrameData = current;
+
+  diffBar.style.width = `${Math.min(100, frameDiff * 5)}%`;
+  diffValue.textContent = `${frameDiff.toFixed(1)}%`;
+
+  const now = performance.now();
+
+  if (frameDiff >= sensitivity) {
+    // If settleDelay is 0ms, solve immediately without waiting!
+    if (settleDelay === 0) {
+      const diffFromSolved = lastSolvedFrameData
+        ? computeFrameDiffPercent(lastSolvedFrameData, current)
+        : 100;
+      if (diffFromSolved >= sensitivity) {
+        solveCurrentFrame("auto");
+        return;
+      }
+    }
+    lastMotionAt = now;
+    if (!changeDetectedAt) changeDetectedAt = now;
+    pendingSolveAfterChange = true;
+    setStatus("settling", "Cambio detectado, esperando estabilidad...");
+    settleBar.style.width = "10%";
+    settleValue.textContent = "Mov.";
+  } else if (pendingSolveAfterChange && lastMotionAt) {
+    const settledFor = now - lastMotionAt;
+    const pct = settleDelay > 0 ? Math.min(100, (settledFor / settleDelay) * 100) : 100;
+    settleBar.style.width = `${pct}%`;
+    settleValue.textContent = `${(settledFor / 1000).toFixed(2)}s`;
+
+    if (settledFor >= settleDelay) {
+      const diffFromSolved = lastSolvedFrameData
+        ? computeFrameDiffPercent(lastSolvedFrameData, current)
+        : 100;
+
+      if (diffFromSolved >= sensitivity) {
+        solveCurrentFrame("auto");
+      } else {
+        pendingSolveAfterChange = false;
+        settleBar.style.width = "0%";
+        settleValue.textContent = "—";
+        setStatus("watching", "Observando pantalla...");
+      }
+    }
+  }
+}
+
 function startWatcherLoop() {
   stopWatcherLoop();
   prevFrameData = null;
   lastSolvedFrameData = null;
   pendingSolveAfterChange = false;
 
-  watchTimer = setInterval(() => {
-    if (!mediaStream || isPaused || isSolving) return;
-    if (screenVideo.videoWidth === 0) return;
-
-    diffCtx.drawImage(screenVideo, 0, 0, diffCanvas.width, diffCanvas.height);
-    const current = new Uint8ClampedArray(
-      diffCtx.getImageData(0, 0, diffCanvas.width, diffCanvas.height).data
+  // Use a Web Worker timer so Chrome/Edge never throttles detection when tab is in background
+  try {
+    const workerBlob = new Blob(
+      ["setInterval(() => postMessage(1), 120);"],
+      { type: "application/javascript" }
     );
-
-    if (!prevFrameData) {
-      prevFrameData = current;
-      // Solve initial screen automatically right after sharing starts
-      solveCurrentFrame("initial");
-      return;
-    }
-
-    const sensitivity = parseFloat(sensitivityInput.value);
-    const settleDelay = parseInt(settleDelayInput.value, 10);
-
-    const frameDiff = computeFrameDiffPercent(prevFrameData, current);
-    prevFrameData = current;
-
-    diffBar.style.width = `${Math.min(100, frameDiff * 5)}%`;
-    diffValue.textContent = `${frameDiff.toFixed(1)}%`;
-
-    const now = performance.now();
-
-    if (frameDiff >= sensitivity) {
-      // Screen is actively changing (e.g., scrolling, switching tabs, new question)
-      lastMotionAt = now;
-      if (!changeDetectedAt) changeDetectedAt = now;
-      pendingSolveAfterChange = true;
-      setStatus("settling", "Cambio detectado, esperando estabilidad...");
-      settleBar.style.width = "10%";
-      settleValue.textContent = "Mov.";
-    } else if (pendingSolveAfterChange && lastMotionAt) {
-      const settledFor = now - lastMotionAt;
-      const pct = Math.min(100, (settledFor / settleDelay) * 100);
-      settleBar.style.width = `${pct}%`;
-      settleValue.textContent = `${(settledFor / 1000).toFixed(1)}s`;
-
-      if (settledFor >= settleDelay) {
-        // Verify this settled frame is actually different from the last solved frame
-        const diffFromSolved = lastSolvedFrameData
-          ? computeFrameDiffPercent(lastSolvedFrameData, current)
-          : 100;
-
-        if (diffFromSolved >= sensitivity) {
-          solveCurrentFrame("auto");
-        } else {
-          pendingSolveAfterChange = false;
-          settleBar.style.width = "0%";
-          settleValue.textContent = "—";
-          setStatus("watching", "Observando pantalla...");
-        }
-      }
-    }
-  }, 200);
+    const workerUrl = URL.createObjectURL(workerBlob);
+    watchWorker = new Worker(workerUrl);
+    URL.revokeObjectURL(workerUrl);
+    watchWorker.onmessage = watcherTick;
+  } catch {
+    watchTimer = setInterval(watcherTick, 120);
+  }
 }
 
 function stopWatcherLoop() {
+  if (watchWorker) {
+    watchWorker.terminate();
+    watchWorker = null;
+  }
   if (watchTimer) {
     clearInterval(watchTimer);
     watchTimer = null;
+  }
+  if (retrySolveTimer) {
+    clearTimeout(retrySolveTimer);
+    retrySolveTimer = null;
   }
 }
 
@@ -1004,7 +1062,8 @@ sensitivityInput.addEventListener("input", () => {
 });
 
 settleDelayInput.addEventListener("input", () => {
-  settleDelayLabel.textContent = `${(parseInt(settleDelayInput.value, 10) / 1000).toFixed(1)}s`;
+  const ms = parseInt(settleDelayInput.value, 10);
+  settleDelayLabel.textContent = ms === 0 ? "0ms (Instantáneo)" : `${(ms / 1000).toFixed(2)}s`;
 });
 
 // Modal logic
