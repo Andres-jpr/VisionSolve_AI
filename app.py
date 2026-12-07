@@ -174,9 +174,9 @@ def _build_system_prompt(
     extra_parts = []
     if fast_mode:
         extra_parts.append(
-            "MODO ULTRA-RÁPIDO ACTIVO: Para cada pregunta visible en pantalla, responde ÚNICAMENTE en el formato:\n"
-            "**Pregunta X:** **[Letra visible]) [Texto exacto de la respuesta]**\n"
-            "En máximo 1 o 2 líneas por pregunta. NO agregues explicaciones ni texto extra. "
+            "MODO ULTRA-RÁPIDO ACTIVO: Para cada pregunta visible en pantalla, responde ÚNICAMENTE en este formato de Markdown simple:\n"
+            "**Pregunta X:** **A)** Texto exacto de la respuesta\n"
+            "En máximo 1 o 2 líneas por pregunta. NO agregues explicaciones, ni texto extra, ni atributos {style=...}. "
             "Asegúrate de leer bien la letra (A/B/C/D) que aparece en pantalla para esa respuesta."
         )
 

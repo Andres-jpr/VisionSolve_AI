@@ -225,11 +225,19 @@ if (window.marked) {
   });
 }
 
+function cleanModelOutput(rawText) {
+  return rawText
+    .replace(/\{(?:style|class|:)[^}]*\}/gi, "")
+    .replace(/\)\s*\{[^}]*\}/g, ")")
+    .trim();
+}
+
 function renderMarkdownWithMath(rawText) {
+  const cleaned = cleanModelOutput(rawText);
   try {
     if (!window.marked) {
       const pre = document.createElement("pre");
-      pre.textContent = rawText;
+      pre.textContent = cleaned;
       solutionBody.innerHTML = "";
       solutionBody.appendChild(pre);
       return;
@@ -243,7 +251,7 @@ function renderMarkdownWithMath(rawText) {
       return `@@MATH_BLOCK_${idx}@@`;
     };
 
-    let protectedText = rawText
+    let protectedText = cleaned
       .replace(/\$\$[\s\S]+?\$\$/g, protect)
       .replace(/\\\[[\s\S]+?\\\]/g, protect)
       .replace(/\\\([\s\S]+?\\\)/g, protect)
@@ -266,7 +274,7 @@ function renderMarkdownWithMath(rawText) {
       });
     }
   } catch {
-    solutionBody.textContent = rawText;
+    solutionBody.textContent = cleaned;
   }
 }
 
@@ -323,22 +331,24 @@ async function solveCurrentFrame(reason = "auto") {
   const controller = new AbortController();
   const abortTimer = setTimeout(() => controller.abort(), 35000);
 
+  const requestPayload = {
+    image_data: imageDataUrl,
+    provider: config.provider,
+    model: config.model || DEFAULT_MODELS[config.provider],
+    api_key: config.apiKey || null,
+    base_url: config.baseUrl || null,
+    language: config.language || "Español",
+    custom_instructions: config.customInstructions || "",
+    fast_mode: fastModeToggle.checked,
+    active_banks: banksList.filter((b) => b.enabled).map((b) => b.id),
+  };
+
   try {
     const resp = await fetch("/api/solve-stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        image_data: imageDataUrl,
-        provider: config.provider,
-        model: config.model || DEFAULT_MODELS[config.provider],
-        api_key: config.apiKey || null,
-        base_url: config.baseUrl || null,
-        language: config.language || "Español",
-        custom_instructions: config.customInstructions || "",
-        fast_mode: fastModeToggle.checked,
-        active_banks: banksList.filter((b) => b.enabled).map((b) => b.id),
-      }),
+      body: JSON.stringify(requestPayload),
     });
 
     if (!resp.ok) {
@@ -360,7 +370,7 @@ async function solveCurrentFrame(reason = "auto") {
 
       for (const line of lines) {
         if (!line.startsWith("data:")) continue;
-        const raw = line.slice(5).trim();
+        const raw = line[5] === " " ? line.slice(6).trim() : line.slice(5).trim();
         if (!raw) continue;
         let evt;
         try {
@@ -383,6 +393,27 @@ async function solveCurrentFrame(reason = "auto") {
       }
     }
 
+    // Fallback to standard JSON /api/solve if stream yielded nothing (e.g., proxy buffered SSE)
+    if (!streamedText.trim() && !(finalMeta && finalMeta.no_question)) {
+      const fbResp = await fetch("/api/solve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify(requestPayload),
+      });
+      const fbData = await fbResp.json();
+      if (!fbResp.ok) {
+        throw new Error(fbData.detail || `Error HTTP ${fbResp.status}`);
+      }
+      streamedText = fbData.answer || "";
+      finalMeta = {
+        done: true,
+        no_question: fbData.no_question,
+        model: fbData.model,
+        elapsed_ms: fbData.elapsed_ms,
+      };
+    }
+
     // Save snapshot of solved frame to avoid duplicate triggers
     diffCtx.drawImage(screenVideo, 0, 0, diffCanvas.width, diffCanvas.height);
     lastSolvedFrameData = new Uint8ClampedArray(
@@ -394,7 +425,7 @@ async function solveCurrentFrame(reason = "auto") {
       solutionBody.innerHTML = previousHtml;
       setStatus("watching", "Observando pantalla (sin preguntas nuevas)");
     } else {
-      lastRawAnswer = streamedText.trim();
+      lastRawAnswer = cleanModelOutput(streamedText);
       renderMarkdownWithMath(lastRawAnswer);
       const modelUsed = (finalMeta && finalMeta.model) || config.model || DEFAULT_MODELS[config.provider];
       const elapsedMs = (finalMeta && finalMeta.elapsed_ms) || 0;
@@ -407,8 +438,13 @@ async function solveCurrentFrame(reason = "auto") {
   } catch (err) {
     const msg = err.name === "AbortError" ? "Tiempo de espera agotado; reintentando..." : err.message;
     setStatus("error", `Error: ${msg}`);
-    solutionBody.innerHTML = `<div class="error-box"><strong>Error:</strong> ${escapeHtml(msg)}</div>`;
-    metaBadge.hidden = true;
+    // Preserve previous useful answer if we already had one; only show error box if empty
+    if (!lastRawAnswer) {
+      solutionBody.innerHTML = `<div class="error-box"><strong>Error:</strong> ${escapeHtml(msg)}</div>`;
+      metaBadge.hidden = true;
+    } else {
+      solutionBody.innerHTML = previousHtml;
+    }
     // Auto-retry once after 3.5s on transient errors if still sharing and not paused
     if (mediaStream && !isPaused && !/API Key/i.test(msg)) {
       retrySolveTimer = setTimeout(() => {
